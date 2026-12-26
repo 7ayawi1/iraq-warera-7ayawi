@@ -180,11 +180,11 @@ export async function GET(req: NextRequest) {
   const headers = upstreamHeaders(key);
   const fetchedAt = Date.now();
 
-  // Respect WarEra public rate limit (100 req / 60s) when no API key is attached
-  const MAX_PLAYERS = hasKey ? 120 : 40;
-  const MAX_EQ = hasKey ? 45 : 14;
-  const MAX_MUS = hasKey ? 25 : 8;
-  const CONC = hasKey ? 10 : 5;
+  // Respect WarEra rate limit (100 req/min public, 500 req/min per WARERA_API_KEY)
+  const MAX_PLAYERS = hasKey ? 180 : 40;
+  const MAX_EQ = hasKey ? 60 : 14;
+  const MAX_MUS = hasKey ? 50 : 20;
+  const CONC = hasKey ? 12 : 5;
 
   try {
     const [muPage1, localIds] = await Promise.all([

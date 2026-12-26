@@ -5,14 +5,86 @@ export const WARERA_TRPC = process.env.WARERA_TRPC_URL || "https://api2.warera.i
 /** Origin used for heavy aggregation endpoints that are not re-implemented locally. */
 export const UPSTREAM_ORIGIN = (process.env.UPSTREAM_ORIGIN || "https://warera.ai.studio").replace(/\/$/, "");
 
-export function serverKey(): string {
-  return (process.env.WARERA_API_KEY || "").trim();
+let keyCursor = 0;
+
+/** Returns all configured server keys (supports comma-separated WARERA_API_KEYS + WARERA_API_KEY). */
+export function serverKeys(): string[] {
+  const pool = new Set<string>();
+  const single = (process.env.WARERA_API_KEY || "").trim();
+  if (single) pool.add(single);
+  const multi = (process.env.WARERA_API_KEYS || "").trim();
+  if (multi) {
+    for (const part of multi.split(/[,\s]+/)) {
+      const k = part.trim();
+      if (k) pool.add(k);
+    }
+  }
+  return [...pool];
 }
 
-/** API key priority: key sent by the user's browser, then the server key. */
+/** Round-robin server key selection to share rate limits across multiple keys when configured. */
+export function serverKey(): string {
+  const keys = serverKeys();
+  if (!keys.length) return "";
+  const idx = keyCursor % keys.length;
+  keyCursor = (keyCursor + 1) % keys.length;
+  return keys[idx];
+}
+
+export function hasVisitorKey(req: Request): boolean {
+  const h = req.headers;
+  return Boolean((h.get("x-api-key") || h.get("x-warera-key") || "").trim());
+}
+
+/** API key priority: key sent by the user's browser, then rotated server key. */
 export function pickKey(req: Request): string {
   const h = req.headers;
   return (h.get("x-api-key") || h.get("x-warera-key") || serverKey() || "").trim();
+}
+
+const PRIVATE_PROC_RE =
+  /(getMe|getUserMe|getMy\w*|getMine\w*|employee|notification|private|directMessage|conversation|message|inbox|auth\.|session|token|apiKey|secret|wallet|settings|password|email|phone|billing|stripe)/i;
+
+const MUTATION_VERB_RE =
+  /\.(create|update|delete|remove|set|add|edit|claim|transfer|send|buy|sell|accept|reject|decline|join|leave|kick|ban|fire|hire|start|stop|attack|hit|fight|equip|unequip|eat|drink|use|open|craft|work|produce|withdraw|deposit|vote|post|publish|reply|react|read|mark|dismiss|reset|change|upgrade|downgrade|cancel|close|subscribe|unsubscribe)/i;
+
+const PUBLIC_READ_PREFIXES = [
+  "search.",
+  "country.",
+  "region.",
+  "battle.",
+  "battleRanking.",
+  "ranking.",
+  "party.",
+  "government.",
+  "mu.",
+  "alliance.",
+  "event.",
+  "gameConfig.",
+  "itemTrading.",
+  "donation.",
+  "transaction.",
+  "round.",
+  "article.",
+  "law.",
+  "workOffer.",
+  "company.",
+];
+
+const PUBLIC_READ_EXACT = new Set([
+  "user.getUserLite",
+  "user.getUserById",
+  "user.getUsersByCountry",
+  "user.searchUsers",
+  "inventory.fetchCurrentEquipment",
+]);
+
+/** Ensures visitors sharing the server WARERA_API_KEY can only query safe public read-only endpoints. */
+export function isPublicReadProc(proc: string): boolean {
+  if (!/^[A-Za-z0-9_.]+$/.test(proc)) return false;
+  if (PRIVATE_PROC_RE.test(proc) || MUTATION_VERB_RE.test(proc)) return false;
+  if (PUBLIC_READ_EXACT.has(proc)) return true;
+  return PUBLIC_READ_PREFIXES.some((prefix) => proc.startsWith(prefix));
 }
 
 export function upstreamHeaders(key: string): Record<string, string> {

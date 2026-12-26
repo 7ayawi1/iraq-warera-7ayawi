@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { WARERA_TRPC, fetchWithTimeout, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
+import { WARERA_TRPC, fetchWithTimeout, hasVisitorKey, isPublicReadProc, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -18,6 +18,9 @@ export async function POST(req: NextRequest) {
   const inputs = Array.isArray(body.inputs) ? body.inputs.slice(0, 1000) : [];
   if (!/^[A-Za-z0-9_.]+$/.test(proc)) {
     return Response.json({ error: "Invalid procedure" }, { status: 400 });
+  }
+  if (!hasVisitorKey(req) && !isPublicReadProc(proc)) {
+    return Response.json({ error: "Forbidden procedure on shared server key" }, { status: 403 });
   }
   if (!inputs.length) return Response.json([]);
 
