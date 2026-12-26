@@ -709,6 +709,7 @@
     else if (state.tab === "versus" && window.Phase2) main.innerHTML = window.Phase2.renderVersus();
     else if (state.tab === "strategy" && window.Phase2) main.innerHTML = window.Phase2.renderStrategy();
     else if (state.tab === "analytics" && window.Phase2) main.innerHTML = window.Phase2.renderAnalytics();
+    else if (state.tab === "sim" && window.Phase3) main.innerHTML = window.Phase3.renderSimTab();
     else if (state.tab === "gov") main.innerHTML = renderGov();
     else if (state.tab === "alliance") main.innerHTML = renderAlliance();
     else if (state.tab === "regions") main.innerHTML = renderRegions();
@@ -720,6 +721,9 @@
     }
     if (window.Phase2 && ["versus", "strategy", "analytics"].includes(state.tab)) {
       window.Phase2.bindEvents(main);
+    }
+    if (window.Phase3 && state.tab === "sim") {
+      window.Phase3.bindEvents(main);
     }
   }
 
@@ -922,6 +926,15 @@
       });
       document.getElementById("p2-open-search")?.addEventListener("click", () => window.Phase2.openSearch());
       document.getElementById("p2-open-watch")?.addEventListener("click", () => window.Phase2.openWatchlist());
+    }
+
+    if (window.Phase3) {
+      window.Phase3.configure({
+        showToast,
+        getAppData: () => state.data,
+        getCurrentTab: () => state.tab,
+        rerender: render,
+      });
     }
 
     loadData(false);

@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="/styles.css?v=2" />
     <link rel="stylesheet" href="/phase1.css?v=1" />
     <link rel="stylesheet" href="/phase2.css?v=1" />
+    <link rel="stylesheet" href="/phase3.css?v=1" />
   </head>
   <body>
     <!-- Welcome Modal (inspired by attached screenshot, rebranded to Iraq & 7ayawi) -->
@@ -67,6 +68,11 @@
             <span id="p2-watch-count" class="p2-watch-dot hidden">0</span>
           </button>
 
+          <button id="p3-mode-toggle" class="icon-btn p3-mode-btn" type="button" title="تبديل الوضع المبسّط / المتقدّم">
+            <span>⚡</span>
+            <span class="btn-label">وضع متقدّم</span>
+          </button>
+
           <button id="profile-chip" class="profile-chip" type="button" title="تغيير اللاعب أو عرض الملف">
             <span class="profile-avatar-wrap" id="header-avatar-wrap">
               <img src="https://flagcdn.com/w80/iq.png" alt="العراق" id="header-avatar" />
@@ -97,6 +103,7 @@
           <button class="nav-tab" data-tab="versus" type="button">المواجهات VS</button>
           <button class="nav-tab" data-tab="strategy" type="button">التوسع والموارد</button>
           <button class="nav-tab" data-tab="analytics" type="button">التحليلات والمشاهير</button>
+          <button class="nav-tab" data-tab="sim" type="button">المحاكي والاقتصاد</button>
           <button class="nav-tab" data-tab="gov" type="button">القيادة والأحزاب</button>
           <button class="nav-tab" data-tab="alliance" type="button">التحالف والحلفاء</button>
           <button class="nav-tab" data-tab="regions" type="button">المناطق والمعارك</button>
@@ -140,7 +147,8 @@
 
     <div id="toast" class="toast hidden" role="status"></div>
     <script src="/phase1.js?v=1" defer></script>
-    <script src="/phase2.js?v=1" defer></script>
-    <script src="/app.js?v=3" defer></script>
+    <script src="/phase2.js?v=2" defer></script>
+    <script src="/phase3.js?v=1" defer></script>
+    <script src="/app.js?v=4" defer></script>
   </body>
 </html>

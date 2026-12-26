@@ -674,7 +674,14 @@
       </div>
 
       <section class="p2-card" style="margin-top:14px">
-        <div class="p2-section-title" style="margin-bottom:4px">✏️ تحديث مخزون الخزينة (يُحفظ بالخادم + المتصفح)</div>
+        <div class="p2-section-head" style="margin-bottom:6px">
+          <div class="p2-section-title">✏️ تحديث مخزون الخزينة (يُحفظ بالخادم + المتصفح)</div>
+          <div class="p2-btn-row">
+            <button type="button" class="p2-btn-ghost" data-p2-quick-add="paper:500">+500 ورق</button>
+            <button type="button" class="p2-btn-ghost" data-p2-quick-add="oil:200">+200 نفط</button>
+            <button type="button" class="p2-btn-ghost" data-p2-quick-add="oil:1000">+1000 نفط</button>
+          </div>
+        </div>
         <div class="p2-stock-form" id="p2-stock-form">
           <div class="p2-field"><label>مخزون الورق</label><input class="p2-input mono" type="number" min="0" id="p2-st-paper" value="${esc(p2.stock.paper)}" /></div>
           <div class="p2-field"><label>مخزون النفط</label><input class="p2-input mono" type="number" min="0" id="p2-st-oil" value="${esc(p2.stock.oil)}" /></div>
@@ -1502,6 +1509,14 @@
         });
       });
     }
+    root.querySelectorAll("[data-p2-quick-add]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [field, amtStr] = String(btn.dataset.p2QuickAdd || "").split(":");
+        const amt = Number(amtStr || 0);
+        if (!field || !amt) return;
+        saveStock({ [field]: Number(p2.stock[field] || 0) + amt });
+      });
+    });
     root.querySelectorAll("[data-p2-copy-path]").forEach((b) => {
       b.addEventListener("click", () => {
         const id = b.dataset.p2CopyPath;
@@ -1580,5 +1595,8 @@
     openWatchlist: () => openCmd("watchlist"),
     toggleWatch,
     updateWatchBadge,
+    getIntel: () => p2.intel,
+    ensureIntel: () => { if (!p2.intel && !p2.intelLoading) fetchIntel(false); },
+    getStock: () => p2.stock,
   };
 })();

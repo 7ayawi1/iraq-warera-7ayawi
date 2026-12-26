@@ -483,6 +483,39 @@ export async function GET(req: NextRequest) {
       (b: AnyObj) => (b?.attacker?.countryOrders || []).includes(IRAQ_ID) || (b?.defender?.countryOrders || []).includes(IRAQ_ID),
     ).length;
 
+    const rawItemsCfg = gameConfigRaw?.items || {};
+    const ecoCodes = [
+      "limestone", "grain", "livestock", "fish", "iron", "coca", "lead", "petroleum", "wood",
+      "concrete", "steel", "bread", "steak", "cookedFish", "lightAmmo", "ammo", "heavyAmmo",
+      "oil", "paper", "cocain",
+    ];
+    const economyItems = ecoCodes
+      .map((code) => {
+        const cfg = rawItemsCfg[code] || {};
+        const price = Number(prices[code] ?? 0);
+        const pp = Math.max(1, Number(cfg.productionPoints ?? 1));
+        const needs = cfg.productionNeeds && typeof cfg.productionNeeds === "object" ? cfg.productionNeeds : {};
+        let inputCost = 0;
+        for (const [nc, qty] of Object.entries(needs)) {
+          inputCost += Number(prices[nc] ?? 0) * Number(qty || 0);
+        }
+        const grossGpp = price / pp;
+        const netGpp = (price - inputCost) / pp;
+        return {
+          code,
+          rarity: cfg.rarity || "common",
+          pp,
+          price: Math.round(price * 1000) / 1000,
+          inputCost: Math.round(inputCost * 1000) / 1000,
+          needs,
+          grossGpp: Math.round(grossGpp * 1000) / 1000,
+          netGpp: Math.round(netGpp * 1000) / 1000,
+          isConsumable: Boolean(cfg.isConsumable),
+          flatStats: cfg.flatStats || null,
+        };
+      })
+      .sort((a, b) => b.netGpp - a.netGpp);
+
     const burn = {
       countryMoney: Math.round(Number(iraq.money || 0) * 100) / 100,
       dailyIncomeTotal: Math.round(Number(iraq.income?.total ?? 0) * 100) / 100,
@@ -492,6 +525,8 @@ export async function GET(req: NextRequest) {
       ammoPrice: Math.round(Number(prices.ammo ?? 0) * 1000) / 1000,
       breadPrice: Math.round(Number(prices.bread ?? 0) * 1000) / 1000,
       steakPrice: Math.round(Number(prices.steak ?? 0) * 1000) / 1000,
+      prices,
+      economyItems,
       activePop,
       totalPop: Number(iraq.currentPopulation || 0),
       coreDev: Math.round(iraqCoreDev * 10) / 10,
