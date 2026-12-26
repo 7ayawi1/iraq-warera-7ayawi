@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, pickKey, upstreamHeaders } from "@/lib/warera";
+import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -166,6 +166,141 @@ async function resolvePlayer(q: string, headers: Record<string, string>): Promis
   };
 }
 
+const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
+
+async function resolveParty(q: string, headers: Record<string, string>): Promise<AnyObj | null> {
+  const [countries, iraqPartiesResp, iraqGov] = await Promise.all([
+    cacheGet<AnyObj[]>("meta:countries:all") ?? trpcGet("country.getAllCountries", undefined, headers),
+    cacheGet<AnyObj>("meta:iraq:parties") ?? trpcGet("party.getManyPaginated", { countryId: IRAQ_ID, limit: 50 }, headers),
+    cacheGet<AnyObj>("meta:iraq:gov") ?? trpcGet("government.getByCountryId", { countryId: IRAQ_ID }, headers),
+  ]);
+  if (Array.isArray(countries) && countries.length) cacheSet("meta:countries:all", countries, 5 * 60 * 1000);
+  if (iraqPartiesResp?.items?.length) cacheSet("meta:iraq:parties", iraqPartiesResp, 10 * 60 * 1000);
+  if (iraqGov) cacheSet("meta:iraq:gov", iraqGov, 5 * 60 * 1000);
+
+  let party: AnyObj | null = null;
+  if (isObjectId(q)) {
+    party = cacheGet<AnyObj>(`party:${q}`) ?? (await trpcGet("party.getById", { partyId: q }, headers));
+  } else {
+    const list: AnyObj[] = Array.isArray(iraqPartiesResp?.items) ? iraqPartiesResp.items : [];
+    const low = q.toLowerCase();
+    const hit =
+      list.find((p) => String(p.name || "").toLowerCase() === low) ||
+      list.find((p) => String(p.name || "").toLowerCase().includes(low)) ||
+      null;
+    if (hit?._id) {
+      party = cacheGet<AnyObj>(`party:${hit._id}`) ?? (await trpcGet("party.getById", { partyId: hit._id }, headers)) ?? hit;
+    } else {
+      const sr = await trpcGet("search.searchAnything", { searchText: q }, headers);
+      const pid = Array.isArray(sr?.partyIds) ? sr.partyIds[0] : null;
+      if (pid) {
+        party = cacheGet<AnyObj>(`party:${pid}`) ?? (await trpcGet("party.getById", { partyId: pid }, headers));
+      }
+    }
+  }
+  if (!party?._id) return null;
+  cacheSet(`party:${party._id}`, party, 5 * 60 * 1000);
+
+  const countryList = Array.isArray(countries) ? countries : [];
+  const c = countryList.find((x) => x._id === party!.country);
+  const memberIds: string[] = Array.isArray(party.members) ? party.members.filter((x: unknown) => typeof x === "string") : [];
+  const councilIds: string[] = Array.isArray(party.councilMembers) ? party.councilMembers.filter((x: unknown) => typeof x === "string") : [];
+  const congressListIds: string[] = Array.isArray(party.congressList) ? party.congressList.filter((x: unknown) => typeof x === "string") : [];
+  const iraqCongressSet = new Set<string>(
+    party.country === IRAQ_ID && Array.isArray(iraqGov?.congressMembers) ? iraqGov.congressMembers : [],
+  );
+  const congressSeats = memberIds.filter((id) => iraqCongressSet.has(id)).length;
+  const isRuling = Boolean(c?.rulingParty && c.rulingParty === party._id);
+
+  // Sample up to 20 members (prioritizing leader, treasurer, council, congress list) for real strength aggregation
+  const priorityIds = [
+    ...(typeof party.leader === "string" ? [party.leader] : []),
+    ...(typeof party.treasurer === "string" ? [party.treasurer] : []),
+    ...councilIds,
+    ...congressListIds,
+    ...memberIds,
+  ];
+  const sampleIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of priorityIds) {
+    if (seen.has(id) || !isObjectId(id)) continue;
+    seen.add(id);
+    sampleIds.push(id);
+    if (sampleIds.length >= 20) break;
+  }
+
+  let activeMembers = 0;
+  let totalLevel = 0;
+  let totalDmg = 0;
+  let weeklyDmg = 0;
+  let totalWealth = 0;
+  let sampledMembers = 0;
+  let leaderName = "";
+
+  const memberBatch = await mapLimit(sampleIds, 5, async (uid) => {
+    const ck = `iq:lite:${uid}`;
+    const cached = cacheGet<AnyObj>(ck);
+    if (cached) return { uid, u: cached };
+    const u = await trpcGet("user.getUserLite", { userId: uid }, headers);
+    if (u?._id) cacheSet(ck, {
+      _id: u._id,
+      username: u.username,
+      avatarUrl: u.avatarUrl,
+      country: u.country,
+      isActive: u.isActive,
+      level: u.leveling?.level ?? u.level ?? 1,
+      rankings: u.rankings || {},
+      stats: u.stats || {},
+    }, 10 * 60 * 1000);
+    return { uid, u };
+  });
+
+  for (const { uid, u } of memberBatch) {
+    if (!u?._id) continue;
+    sampledMembers++;
+    if (uid === party.leader) leaderName = u.username || "";
+    if (u.isActive) activeMembers++;
+    totalLevel += Number(u.level ?? u.leveling?.level ?? 0);
+    totalDmg += Number(u.stats?.damagesCount ?? u.rankings?.userDamages?.value ?? 0);
+    weeklyDmg += Number(u.rankings?.weeklyUserDamages?.value ?? 0);
+    totalWealth += Number(u.rankings?.userWealth?.value ?? 0);
+  }
+
+  const createdTs = party.createdAt ? new Date(party.createdAt).getTime() : 0;
+  const ageDays = createdTs ? Math.max(0, Math.floor((Date.now() - createdTs) / 86400000)) : 0;
+  const subParts = [
+    isRuling ? "الحزب الحاكم" : (c?.name || "حزب سياسي"),
+    leaderName ? `القائد: ${leaderName}` : null,
+    sampledMembers < memberIds.length ? `عيّنة: ${sampledMembers}/${memberIds.length}` : null,
+  ].filter(Boolean);
+
+  return {
+    _id: party._id,
+    kind: "party",
+    name: party.name || "حزب",
+    code: String(c?.code || "iq").toLowerCase(),
+    subtitle: subParts.join(" · "),
+    avatarUrl: party.avatarUrl || null,
+    isRuling,
+    sampledMembers,
+    totalMembersRaw: memberIds.length,
+    leaderName: leaderName || null,
+    stats: {
+      memberCount: memberIds.length,
+      congressSeats,
+      congressListCount: congressListIds.length,
+      councilCount: councilIds.length,
+      activeMembers,
+      avgLevel: sampledMembers ? Math.round((totalLevel / sampledMembers) * 10) / 10 : 0,
+      weeklyDmg: Math.round(weeklyDmg),
+      totalDmg: Math.round(totalDmg),
+      totalWealth: Math.round(totalWealth),
+      ageDays,
+    },
+    ranks: {},
+  };
+}
+
 export async function GET(req: NextRequest) {
   const mode = (req.nextUrl.searchParams.get("mode") || "country").toLowerCase();
   const aQ = (req.nextUrl.searchParams.get("a") || "").trim();
@@ -173,7 +308,7 @@ export async function GET(req: NextRequest) {
   if (!aQ || !bQ) {
     return Response.json({ error: "يرجى اختيار الطرف الأول والطرف الثاني للمقارنة." }, { status: 400 });
   }
-  if (!["country", "mu", "player"].includes(mode)) {
+  if (!["country", "mu", "player", "party"].includes(mode)) {
     return Response.json({ error: "Invalid mode" }, { status: 400 });
   }
 
@@ -182,7 +317,11 @@ export async function GET(req: NextRequest) {
   if (cached) return Response.json({ ...cached, cacheStatus: "HIT" });
 
   const headers = upstreamHeaders(pickKey(req));
-  const resolver = mode === "country" ? resolveCountry : mode === "mu" ? resolveMu : resolvePlayer;
+  const resolver =
+    mode === "country" ? resolveCountry :
+    mode === "mu" ? resolveMu :
+    mode === "party" ? resolveParty :
+    resolvePlayer;
   const [a, b] = await Promise.all([resolver(aQ, headers), resolver(bQ, headers)]);
   if (!a || !b) {
     return Response.json(

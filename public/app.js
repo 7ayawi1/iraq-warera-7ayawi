@@ -322,6 +322,7 @@
           <p>${state.data.stats.donorsWithAvatars} متبرع من أصل ${all.length} بصورهم الحقيقية من WarEra · الإجمالي ${fmt(total)} عملة</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-secondary" id="go-donor-dmg">📈 التبرعات vs الدامج</button>
           <button type="button" class="btn-secondary" id="go-nondonors">غير المتبرعين (أسبوع/شهر)</button>
           <button type="button" class="btn-secondary" id="copy-donors-discord">نسخ قائمة ديسكورد</button>
         </div>
@@ -741,6 +742,16 @@
       goNd.addEventListener("click", () => {
         window.Phase1.openNonDonors();
         state.tab = "newcomers";
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+
+    const goDd = document.getElementById("go-donor-dmg");
+    if (goDd && window.Phase2?.openDonorVsDmg) {
+      goDd.addEventListener("click", () => {
+        window.Phase2.openDonorVsDmg();
+        state.tab = "analytics";
         render();
         window.scrollTo({ top: 0, behavior: "smooth" });
       });

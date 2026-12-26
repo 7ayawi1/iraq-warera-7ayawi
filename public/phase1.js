@@ -324,59 +324,125 @@
       </div>`;
   }
 
-  /* ===================== TAB 2: EASY LOOT & BOUNTY RADAR ===================== */
+  function calcRadarStrikeCost() {
+    const prices = p1.radar?.prices || {};
+    const cfg = p1.radarNet;
+    const ammoMult = { none: 1, lightAmmo: 1.1, ammo: 1.25, heavyAmmo: 1.45 }[cfg.ammoType] || 1;
+    const ammoPrice = cfg.ammoType === "none" ? 0 : Number(prices[cfg.ammoType] ?? { lightAmmo: 0.21, ammo: 0.82, heavyAmmo: 3.12 }[cfg.ammoType]);
+    const foodPrice = Number(prices[cfg.foodType] ?? { bread: 1.58, steak: 3.73, cookedFish: 8.29 }[cfg.foodType]);
+    const foodHealPct = { bread: 10, steak: 20, cookedFish: 35 }[cfg.foodType] || 10;
+    const avgHitDmg = Math.max(10, Number(cfg.attack || 120) * ammoMult * (1 + Number(cfg.pillBonus || 0) / 100));
+    const foodCostPerHit = (10 / foodHealPct) * foodPrice;
+    const costPerHit = ammoPrice + foodCostPerHit;
+    const costPer1k = costPerHit / (avgHitDmg / 1000);
+    return { avgHitDmg, ammoPrice, foodPrice, costPerHit, costPer1k };
+  }
+
+  function calcSideProfit(side, strike) {
+    const cfg = p1.radarNet;
+    const bountyPer1k = Number(side.moneyPer1kDamages || 0);
+    const contractPer1k = Math.max(0, Number(cfg.contractPer1k || 0));
+    const lootPer1k = cfg.includeLoot ? Number(side.loot?.estLootPer1k || 0) : 0;
+    const revPer1k = bountyPer1k + contractPer1k + lootPer1k;
+    const netPer1k = revPer1k - strike.costPer1k;
+    const roiPct = strike.costPer1k > 0 ? (netPer1k / strike.costPer1k) * 100 : 0;
+    return { bountyPer1k, contractPer1k, lootPer1k, revPer1k, netPer1k, roiPct };
+  }
+
+  /* ===================== TAB 2: EASY LOOT & NET PROFIT RADAR ===================== */
   function renderRadar() {
     const curUid = p1.helpers.getProfile?.()?._id || "";
     if ((!p1.radar && !p1.radarLoading && !p1.radarErr) || (p1.radar && curUid !== p1.radarUserId && !p1.radarLoading)) {
       fetchRadar(false);
     }
     if (p1.radarLoading && !p1.radar) {
-      return `<div class="panel p1-loading"><div class="spinner" style="margin:0 auto 12px"></div><p>جاري مسح المعارك الحية لحساب أقل دامج للوت والبونتي النشط...</p></div>`;
+      return `<div class="panel p1-loading"><div class="spinner" style="margin:0 auto 12px"></div><p>جاري مسح المعارك الحية لحساب أقل دامج للوت وصافي الربح لكل جبهة...</p></div>`;
     }
     if (p1.radarErr && !p1.radar) {
       return `<div class="panel" style="text-align:center"><p class="crimson-text">${esc(p1.radarErr)}</p><button class="p1-btn primary" data-p1-refresh="radar" style="margin-top:10px">إعادة المحاولة</button></div>`;
     }
     const s = p1.radar.summary;
+    const cfg = p1.radarNet;
+    const strike = calcRadarStrikeCost();
+
+    const enriched = p1.radar.battles.map((b) => {
+      const atkNet = calcSideProfit(b.attacker, strike);
+      const defNet = calcSideProfit(b.defender, strike);
+      const bestSide = atkNet.netPer1k >= defNet.netPer1k ? "attacker" : "defender";
+      const bestNetPer1k = Math.max(atkNet.netPer1k, defNet.netPer1k);
+      return { ...b, atkNet, defNet, bestSide, bestNetPer1k };
+    });
+
+    const profitableCount = enriched.filter((b) => b.bestNetPer1k > 0).length;
+    const bestOverallNet = enriched.length ? Math.max(...enriched.map((b) => b.bestNetPer1k)) : null;
+
     const kpis = `
       <div class="p1-kpi-grid">
-        <div class="p1-kpi"><span class="p1-kpi-label">المعارك الممسوحة</span><span class="p1-kpi-val">${fmt(s.activeScanned)}</span><span class="p1-kpi-sub">من أصل ${fmt(s.totalActiveBattles)} معركة حية</span></div>
-        <div class="p1-kpi emerald"><span class="p1-kpi-label">معارك العراق</span><span class="p1-kpi-val emerald-text">${fmt(s.iraqCount)}</span><span class="p1-kpi-sub">أولوية قصوى</span></div>
-        <div class="p1-kpi gold"><span class="p1-kpi-label">جبهات ببونتي</span><span class="p1-kpi-val gold-text">${fmt(s.bountyCount)}</span><span class="p1-kpi-sub">مجموع: ${fmtShort(s.totalBountyPool)}</span></div>
-        <div class="p1-kpi cyan"><span class="p1-kpi-label">أفضل سعر بونتي</span><span class="p1-kpi-val mono">${s.bestRate.toFixed(3)}</span><span class="p1-kpi-sub">لكل 1K دامج</span></div>
-        <div class="p1-kpi"><span class="p1-kpi-label">أسهل عتبة لوت</span><span class="p1-kpi-val mono">${s.lowestLootDmg ? fmtShort(s.lowestLootDmg) : "—"}</span><span class="p1-kpi-sub">أقل دامج مضمون حالياً</span></div>
+        <div class="p1-kpi ${bestOverallNet !== null && bestOverallNet > 0 ? "emerald" : "crimson"}">
+          <span class="p1-kpi-label">أعلى صافي ربح / 1K</span>
+          <span class="p1-kpi-val mono ${bestOverallNet !== null && bestOverallNet > 0 ? "emerald-text" : "crimson-text"}">${bestOverallNet !== null ? `${bestOverallNet >= 0 ? "+" : ""}$${bestOverallNet.toFixed(2)}` : "—"}</span>
+          <span class="p1-kpi-sub">بونتي + عقود + لوت − تكلفة</span>
+        </div>
+        <div class="p1-kpi gold">
+          <span class="p1-kpi-label">جبهات مربحة الآن</span>
+          <span class="p1-kpi-val gold-text">${fmt(profitableCount)}</span>
+          <span class="p1-kpi-sub">من أصل ${fmt(s.activeScanned)} معركة ممسوحة</span>
+        </div>
+        <div class="p1-kpi cyan">
+          <span class="p1-kpi-label">تكلفة الضربة / 1K ضرر</span>
+          <span class="p1-kpi-val mono">$${strike.costPer1k.toFixed(2)}</span>
+          <span class="p1-kpi-sub">ضربة واحدة: $${strike.costPerHit.toFixed(2)} (${fmtShort(strike.avgHitDmg)} dmg)</span>
+        </div>
+        <div class="p1-kpi emerald"><span class="p1-kpi-label">معارك العراق / بونتي</span><span class="p1-kpi-val emerald-text">${fmt(s.iraqCount)} / ${fmt(s.bountyCount)}</span><span class="p1-kpi-sub">مجموع البونتي: $${fmtShort(s.totalBountyPool)}</span></div>
+        <div class="p1-kpi"><span class="p1-kpi-label">أسهل عتبة لوت</span><span class="p1-kpi-val mono">${s.lowestLootDmg ? fmtShort(s.lowestLootDmg) : "—"}</span><span class="p1-kpi-sub">أفضل بونتي: $${s.bestRate.toFixed(3)}/1K</span></div>
       </div>`;
 
-    let battles = [...p1.radar.battles];
+    let battles = [...enriched];
     if (p1.radarFilter === "iraq") battles = battles.filter((b) => b.isIraq);
     else if (p1.radarFilter === "pasta") battles = battles.filter((b) => b.isPasta);
     else if (p1.radarFilter === "bounty") battles = battles.filter((b) => b.hasBounty);
+    else if (p1.radarFilter === "profitable") battles = battles.filter((b) => b.bestNetPer1k > 0);
 
     battles.sort((a, b) => {
+      if (p1.radarSort === "netProfit") return b.bestNetPer1k - a.bestNetPer1k;
       if (p1.radarSort === "easiest") return (a.easiestLootDmg ?? 1e15) - (b.easiestLootDmg ?? 1e15);
       if (p1.radarSort === "bounty") return b.maxBountyRate - a.maxBountyRate || b.totalBountyPool - a.totalBountyPool;
       if (p1.radarSort === "active") return b.totalDmg - a.totalDmg;
       // iraq first
-      return (b.isIraq ? 1 : 0) - (a.isIraq ? 1 : 0) || (b.hasBounty ? 1 : 0) - (a.hasBounty ? 1 : 0) || b.totalBountyPool - a.totalBountyPool;
+      return (b.isIraq ? 1 : 0) - (a.isIraq ? 1 : 0) || b.bestNetPer1k - a.bestNetPer1k;
     });
 
-    const sideHtml = (side, label) => {
+    const sideHtml = (side, netObj, label, isBest) => {
       const l = side.loot;
       const my = l.myEntry;
+      const pos = netObj.netPer1k >= 0;
       return `
-        <div class="p1-side-box">
+        <div class="p1-side-box ${isBest && pos ? "p1-side-best" : ""}">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
             <span style="display:flex;align-items:center;gap:5px;font-weight:700;font-size:0.82rem">
               ${side.code ? `<img src="${flagUrl(side.code)}" alt="" class="flag-xs" />` : ""}
               ${esc(side.name)}
             </span>
-            <span style="font-size:0.7rem;color:var(--text-muted)">${label}</span>
+            <span style="font-size:0.7rem;color:var(--text-muted)">${isBest ? "★ " : ""}${label}</span>
           </div>
-          <div style="font-size:0.76rem;display:flex;justify-content:space-between">
+          <div class="p1-net-strip ${pos ? "pos" : "neg"}">
+            <span>صافي / 1K</span>
+            <strong class="mono">${pos ? "+" : ""}$${netObj.netPer1k.toFixed(2)} (${netObj.roiPct >= 0 ? "+" : ""}${Math.round(netObj.roiPct)}%)</strong>
+          </div>
+          <div class="p1-net-breakdown mono">
+            <span title="بونتي">بونتي: $${netObj.bountyPer1k.toFixed(2)}</span>
+            <span title="عقود">عقود: $${netObj.contractPer1k.toFixed(2)}</span>
+            <span title="لوت مقدّر">لوت: $${netObj.lootPer1k.toFixed(2)}</span>
+            <span title="تكلفة 1K">تكلفة: -$${strike.costPer1k.toFixed(2)}</span>
+          </div>
+          <div style="font-size:0.75rem;display:flex;justify-content:space-between">
             <span class="muted">الدامج:</span><strong class="mono">${fmtShort(side.damages)} (${side.pct}%)</strong>
           </div>
-          ${side.moneyPool > 0 || side.moneyPer1kDamages > 0 ? `
-            <div style="font-size:0.75rem;color:var(--gold-bright);display:flex;justify-content:space-between">
-              <span>💰 بونتي:</span><strong class="mono">${side.moneyPer1kDamages}/1K (${fmtShort(side.moneyPool)})</strong>
+          ${(side.countryOrdersCount || side.muOrdersCount) ? `
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              ${side.hasIraqOrder ? `<span class="p1-badge buff" style="font-size:0.64rem">أمر العراق</span>` : ""}
+              ${side.countryOrdersCount ? `<span class="p1-badge ready" style="font-size:0.64rem">${side.countryOrdersCount} أمر دولة</span>` : ""}
+              ${side.muOrdersCount ? `<span class="p1-badge muted" style="font-size:0.64rem">${side.muOrdersCount} أمر MU</span>` : ""}
             </div>` : ""}
           <div style="font-size:0.75rem;display:flex;justify-content:space-between">
             <span class="muted">🎁 أسهل لوت:</span>
@@ -391,17 +457,55 @@
         </div>`;
     };
 
-    return kpis + `
+    const netBar = `
+      <div class="panel p1-net-bar" style="margin-bottom:14px">
+        <div class="p1-net-bar-title">
+          <strong>💹 حاسبة صافي ربح الجبهة (بونتي + عقود + لوت − تكلفة الضربة)</strong>
+          <span class="muted" style="font-size:0.76rem">أسعار السوق الحية: خبز $${(p1.radar.prices?.bread ?? 1.58).toFixed(2)} · ذخيرة خفيفة $${(p1.radar.prices?.lightAmmo ?? 0.21).toFixed(2)} · متوسطة $${(p1.radar.prices?.ammo ?? 0.82).toFixed(2)}</span>
+        </div>
+        <div class="p1-net-controls">
+          <label class="p1-nc"><span>الهجوم (Attack)</span><input type="number" class="p1-input mono" id="p1-rn-atk" value="${cfg.attack}" /></label>
+          <label class="p1-nc"><span>الذخيرة</span>
+            <select class="p1-select" id="p1-rn-ammo">
+              <option value="none" ${cfg.ammoType === "none" ? "selected" : ""}>بدون ذخيرة</option>
+              <option value="lightAmmo" ${cfg.ammoType === "lightAmmo" ? "selected" : ""}>خفيفة (+10%)</option>
+              <option value="ammo" ${cfg.ammoType === "ammo" ? "selected" : ""}>متوسطة (+25%)</option>
+              <option value="heavyAmmo" ${cfg.ammoType === "heavyAmmo" ? "selected" : ""}>ثقيلة (+45%)</option>
+            </select>
+          </label>
+          <label class="p1-nc"><span>الأكل</span>
+            <select class="p1-select" id="p1-rn-food">
+              <option value="bread" ${cfg.foodType === "bread" ? "selected" : ""}>خبز (+10% HP)</option>
+              <option value="steak" ${cfg.foodType === "steak" ? "selected" : ""}>ستيك (+20% HP)</option>
+              <option value="cookedFish" ${cfg.foodType === "cookedFish" ? "selected" : ""}>سمك (+35% HP)</option>
+            </select>
+          </label>
+          <label class="p1-nc"><span>الحبة</span>
+            <select class="p1-select" id="p1-rn-pill">
+              <option value="0" ${cfg.pillBonus === 0 ? "selected" : ""}>بدون حبة</option>
+              <option value="20" ${cfg.pillBonus === 20 ? "selected" : ""}>+20%</option>
+              <option value="35" ${cfg.pillBonus === 35 ? "selected" : ""}>+35%</option>
+            </select>
+          </label>
+          <label class="p1-nc"><span>عقد إضافي ($/1K)</span><input type="number" step="0.05" min="0" class="p1-input mono" id="p1-rn-contract" value="${cfg.contractPer1k}" /></label>
+          <label class="p1-nc-check"><input type="checkbox" id="p1-rn-loot" ${cfg.includeLoot ? "checked" : ""} /> <span>احتساب اللوت المقدّر</span></label>
+        </div>
+        <div class="p1-note" style="margin:8px 0 0">شفافية: البونتي والطلبات (Country/MU Orders) وأسعار السوق حية من API WarEra؛ العقد الإضافي اختياري لأن الـ API العام لا يكشف مدفوعات العقود الخاصة؛ وقيمة اللوت/1K تقدير مبني على ندرة الجوائز وأسعار الصناديق الحية.</div>
+      </div>`;
+
+    return kpis + netBar + `
       <div class="panel" style="margin-bottom:14px">
         <div class="p1-toolbar" style="margin-bottom:8px">
           <div class="p1-chip-row" style="margin-bottom:0">
-            <button class="p1-chip ${p1.radarFilter === "all" ? "active" : ""}" data-p1-bfilter="all">الكل (${p1.radar.battles.length})</button>
+            <button class="p1-chip ${p1.radarFilter === "all" ? "active" : ""}" data-p1-bfilter="all">الكل (${enriched.length})</button>
+            <button class="p1-chip ${p1.radarFilter === "profitable" ? "active" : ""}" data-p1-bfilter="profitable">💹 مربحة فقط (${profitableCount})</button>
             <button class="p1-chip ${p1.radarFilter === "iraq" ? "active" : ""}" data-p1-bfilter="iraq">🇮🇶 العراق (${s.iraqCount})</button>
             <button class="p1-chip ${p1.radarFilter === "pasta" ? "active" : ""}" data-p1-bfilter="pasta">تحالف P.A.S.T.A. (${s.pastaCount})</button>
             <button class="p1-chip ${p1.radarFilter === "bounty" ? "active" : ""}" data-p1-bfilter="bounty">💰 بونتي نشط (${s.bountyCount})</button>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <select class="p1-select" id="p1-radar-sort">
+              <option value="netProfit" ${p1.radarSort === "netProfit" ? "selected" : ""}>ترتيب: أعلى صافي ربح</option>
               <option value="easiest" ${p1.radarSort === "easiest" ? "selected" : ""}>ترتيب: أسهل لوت</option>
               <option value="bounty" ${p1.radarSort === "bounty" ? "selected" : ""}>ترتيب: أعلى بونتي</option>
               <option value="iraq" ${p1.radarSort === "iraq" ? "selected" : ""}>ترتيب: العراق أولاً</option>
@@ -417,10 +521,11 @@
         ${battles.length === 0
           ? `<div class="panel" style="grid-column:1/-1;text-align:center">لا توجد معارك مطابقة لهذا الفلتر حالياً.</div>`
           : battles.map((b) => `
-            <div class="p1-battle-card ${b.isIraq ? "iraq" : b.hasBounty ? "bounty" : ""}">
+            <div class="p1-battle-card ${b.isIraq ? "iraq" : b.bestNetPer1k > 0 ? "profitable" : b.hasBounty ? "bounty" : ""}">
               <div class="p1-battle-head">
                 <strong style="font-size:0.9rem">📍 ${esc(b.regionName)}</strong>
                 <div style="display:flex;gap:4px;flex-wrap:wrap">
+                  ${b.bestNetPer1k > 0 ? `<span class="p1-badge buff mono">+$${b.bestNetPer1k.toFixed(2)}/1K</span>` : ""}
                   ${b.isIraq ? `<span class="p1-badge buff">العراق</span>` : ""}
                   ${b.isPasta && !b.isIraq ? `<span class="p1-badge ready">P.A.S.T.A.</span>` : ""}
                   ${b.hasBounty ? `<span class="p1-badge gold">بونتي</span>` : ""}
@@ -429,8 +534,8 @@
               </div>
               <div class="p1-tug"><div class="p1-tug-atk" style="width:${b.attacker.pct}%"></div><div class="p1-tug-def" style="width:${b.defender.pct}%"></div></div>
               <div class="p1-side-grid">
-                ${sideHtml(b.attacker, "مهاجم")}
-                ${sideHtml(b.defender, "مدافع")}
+                ${sideHtml(b.attacker, b.atkNet, "مهاجم", b.bestSide === "attacker")}
+                ${sideHtml(b.defender, b.defNet, "مدافع", b.bestSide === "defender")}
               </div>
             </div>`).join("")}
       </div>`;
@@ -806,11 +911,18 @@
       ].join("\n");
       copyText(txt);
     } else if (kind === "radar" && p1.radar) {
+      const strike = calcRadarStrikeCost();
       const top = p1.radar.battles
-        .filter((b) => b.isIraq || b.hasBounty || b.easiestLootDmg !== null)
+        .map((b) => {
+          const atk = calcSideProfit(b.attacker, strike);
+          const def = calcSideProfit(b.defender, strike);
+          const best = atk.netPer1k >= def.netPer1k ? { label: b.attacker.name, ...atk } : { label: b.defender.name, ...def };
+          return { b, best };
+        })
+        .sort((x, y) => y.best.netPer1k - x.best.netPer1k)
         .slice(0, 8);
-      const lines = top.map((b) => `• **${b.regionName}** (${b.attacker.name} vs ${b.defender.name}) — بونتي: \`${b.maxBountyRate}/1K\` | أسهل لوت: \`${b.easiestLootDmg ? fmtShort(b.easiestLootDmg) : "—"}\``);
-      copyText(`🎯 **رادار اللوت السهل والبونتي — العراق**\n${lines.join("\n")}`);
+      const lines = top.map(({ b, best }) => `• **${b.regionName}** (أفضل جانب: ${best.label}) — صافي: \`${best.netPer1k >= 0 ? "+" : ""}$${best.netPer1k.toFixed(2)}/1K\` | بونتي: \`$${best.bountyPer1k.toFixed(2)}\` | لوت: \`$${best.lootPer1k.toFixed(2)}\` | أسهل لوت: \`${b.easiestLootDmg ? fmtShort(b.easiestLootDmg) : "—"}\``);
+      copyText(`💹 **رادار الجبهات حسب صافي الربح — العراق (7ayawi)**\nتكلفة الضربة: \`$${strike.costPer1k.toFixed(2)}/1K\` (${p1.radarNet.ammoType} / ${p1.radarNet.foodType})\n${lines.join("\n")}`);
     } else if (kind === "audit" && p1.newcomers) {
       const flagged = p1.newcomers.newcomers.filter((n) => n.hasIssues).slice(0, 15);
       const lines = flagged.map((n) => `• **${n.username}** (Lvl ${n.level}): ${n.issues.map((i) => i.label).join("، ")}`);
@@ -873,6 +985,22 @@
 
     const rSort = root.querySelector("#p1-radar-sort");
     if (rSort) rSort.addEventListener("change", (e) => { p1.radarSort = e.target.value; p1.helpers.rerender(); });
+
+    const bindRnNum = (id, key) => {
+      const el = root.querySelector(id);
+      if (el) el.addEventListener("change", (e) => { p1.radarNet[key] = Number(e.target.value || 0); p1.helpers.rerender(); });
+    };
+    const bindRnStr = (id, key) => {
+      const el = root.querySelector(id);
+      if (el) el.addEventListener("change", (e) => { p1.radarNet[key] = e.target.value; p1.helpers.rerender(); });
+    };
+    bindRnNum("#p1-rn-atk", "attack");
+    bindRnStr("#p1-rn-ammo", "ammoType");
+    bindRnStr("#p1-rn-food", "foodType");
+    bindRnNum("#p1-rn-pill", "pillBonus");
+    bindRnNum("#p1-rn-contract", "contractPer1k");
+    const rnLoot = root.querySelector("#p1-rn-loot");
+    if (rnLoot) rnLoot.addEventListener("change", (e) => { p1.radarNet.includeLoot = Boolean(e.target.checked); p1.helpers.rerender(); });
 
     root.querySelectorAll("[data-p1-nsub]").forEach((btn) => {
       btn.addEventListener("click", () => { p1.newcomersSub = btn.dataset.p1Nsub; p1.helpers.rerender(); });

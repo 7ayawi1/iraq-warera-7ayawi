@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
-const CACHE_KEY = "iraq:phase2:intel:v1";
+const CACHE_KEY = "iraq:phase2:intel:v2";
 const CACHE_TTL_MS = 3 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -78,6 +78,33 @@ function computeGini(values: number[]): number {
   for (let i = 0; i < n; i++) weighted += (i + 1) * arr[i];
   const gini = (2 * weighted) / (n * sum) - (n + 1) / n;
   return Math.max(0, Math.min(1, Math.round(gini * 1000) / 1000));
+}
+
+function computeMedian(values: number[]): number {
+  const arr = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  const n = arr.length;
+  if (!n) return 0;
+  return n % 2 ? arr[(n - 1) / 2] : (arr[n / 2 - 1] + arr[n / 2]) / 2;
+}
+
+function computePearson(xs: number[], ys: number[]): number {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 3) return 0;
+  let sumX = 0, sumY = 0;
+  for (let i = 0; i < n; i++) { sumX += xs[i]; sumY += ys[i]; }
+  const mx = sumX / n;
+  const my = sumY / n;
+  let num = 0, dx2 = 0, dy2 = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx;
+    const dy = ys[i] - my;
+    num += dx * dy;
+    dx2 += dx * dx;
+    dy2 += dy * dy;
+  }
+  const denom = Math.sqrt(dx2 * dy2);
+  if (denom <= 0) return 0;
+  return Math.max(-1, Math.min(1, Math.round((num / denom) * 1000) / 1000));
 }
 
 function summarizeCountryCompact(c: AnyObj, pastaSet: Set<string>, allySet: Set<string>, enemySet: Set<string>, pactSet: Set<string>) {
@@ -330,7 +357,7 @@ export async function GET(req: NextRequest) {
 
   try {
     // Load heavy semi-static data from cache where possible to keep latency fast & avoid 429
-    const [countriesRaw, regsObjRaw, gameConfigRaw, pricesRaw, alliancesRaw, activeBattlesRaw, inactiveBattlesP1, eventsP1, donationsRaw, localSnap] =
+    const [countriesRaw, regsObjRaw, gameConfigRaw, pricesRaw, alliancesRaw, activeBattlesRaw, inactiveBattlesP1, eventsP1, donationsRaw, iraqPartiesRaw, localSnap] =
       await Promise.all([
         (force ? null : cacheGet<AnyObj[]>("meta:countries:all")) ?? trpcGet("country.getAllCountries", undefined, headers),
         (force ? null : cacheGet<Record<string, AnyObj>>("meta:regions:obj")) ?? trpcGet("region.getRegionsObject", undefined, headers),
@@ -341,6 +368,7 @@ export async function GET(req: NextRequest) {
         trpcGet("battle.getBattles", { isActive: false, limit: 100 }, headers),
         trpcGet("event.getEventsPaginated", { countryId: IRAQ_ID, limit: 100 }, headers),
         trpcGet("donation.getManyPaginated", { countryId: IRAQ_ID, limit: 100 }, headers),
+        (force ? null : cacheGet<AnyObj>("meta:iraq:parties")) ?? trpcGet("party.getManyPaginated", { countryId: IRAQ_ID, limit: 50 }, headers),
         readLocalSnapshot(),
       ]);
 
@@ -351,6 +379,7 @@ export async function GET(req: NextRequest) {
     if (gameConfigRaw) cacheSet("meta:gameConfig", gameConfigRaw, 30 * 60 * 1000);
     if (pricesRaw) cacheSet("meta:prices", pricesRaw, 5 * 60 * 1000);
     if (alliancesRaw?.items?.length) cacheSet("meta:alliances:p1", alliancesRaw, 10 * 60 * 1000);
+    if (iraqPartiesRaw?.items?.length) cacheSet("meta:iraq:parties", iraqPartiesRaw, 10 * 60 * 1000);
 
     if (!countries.length) {
       return Response.json({ error: "تعذّر جلب بيانات الدول من WarEra حالياً." }, { status: 502 });
@@ -924,6 +953,112 @@ export async function GET(req: NextRequest) {
       donors: donorsList.slice(0, 12),
     };
 
+    // ============ 7) IRAQ PARTIES (for Party vs Party) ============
+    const iraqParties = (Array.isArray(iraqPartiesRaw?.items) ? iraqPartiesRaw.items : [])
+      .map((p: AnyObj) => ({
+        _id: p._id,
+        name: p.name || "حزب",
+        avatarUrl: p.avatarUrl || null,
+        memberCount: Array.isArray(p.members) ? p.members.length : Number(p.memberCount || 0),
+        councilCount: Array.isArray(p.councilMembers) ? p.councilMembers.length : 0,
+        congressListCount: Array.isArray(p.congressList) ? p.congressList.length : 0,
+        isRuling: Boolean(iraq.rulingParty && iraq.rulingParty === p._id),
+      }))
+      .sort((a: AnyObj, b: AnyObj) => (b.isRuling ? 1 : 0) - (a.isRuling ? 1 : 0) || b.memberCount - a.memberCount);
+
+    // ============ 8) DONATIONS vs WEEKLY DAMAGE CORRELATION ============
+    const ddMap = new Map<string, AnyObj>();
+    const addDonorTotal = (uid: string, amt: number, meta?: AnyObj) => {
+      if (!uid) return;
+      const cur = ddMap.get(uid) || {
+        _id: uid,
+        username: meta?.username || "—",
+        avatarUrl: meta?.avatarUrl || null,
+        level: Number(meta?.level || 0),
+        isActive: Boolean(meta?.isActive),
+        donation: 0,
+        weeklyDmg: Number(meta?.weeklyDmg || 0),
+        totalDmg: Number(meta?.totalDmg || 0),
+      };
+      cur.donation = Math.max(cur.donation, amt);
+      if (meta?.username && cur.username === "—") cur.username = meta.username;
+      if (meta?.avatarUrl && !cur.avatarUrl) cur.avatarUrl = meta.avatarUrl;
+      if (meta?.level && !cur.level) cur.level = Number(meta.level);
+      if (meta?.weeklyDmg && meta.weeklyDmg > cur.weeklyDmg) cur.weeklyDmg = Number(meta.weeklyDmg);
+      if (meta?.totalDmg && meta.totalDmg > cur.totalDmg) cur.totalDmg = Number(meta.totalDmg);
+      ddMap.set(uid, cur);
+    };
+
+    for (const p of playersArr) {
+      if (!p?._id) continue;
+      ddMap.set(p._id, {
+        _id: p._id,
+        username: p.username || "—",
+        avatarUrl: p.avatarUrl || null,
+        level: Number(p.level || 0),
+        isActive: Boolean(p.isActive),
+        donation: 0,
+        weeklyDmg: Number(p.weeklyDmg || 0),
+        totalDmg: Number(p.totalDmg || 0),
+      });
+    }
+    for (const d of donorsList) {
+      addDonorTotal(d._id, Number(d.value || 0), d);
+    }
+    // Merge live donation records (sum per user when multiple records exist)
+    const liveDonTotals = new Map<string, number>();
+    for (const d of donItems) {
+      if (d?.userId) liveDonTotals.set(d.userId, (liveDonTotals.get(d.userId) || 0) + Number(d.amount || 0));
+    }
+    for (const [uid, sum] of liveDonTotals.entries()) {
+      const lite = cacheGet<AnyObj>(`iq:lite:${uid}`) || cacheGet<AnyObj>(`fulluser:${uid}`);
+      addDonorTotal(uid, sum, lite ? {
+        username: lite.username,
+        avatarUrl: lite.avatarUrl,
+        level: lite.level ?? lite.leveling?.level ?? 0,
+        isActive: lite.isActive,
+        weeklyDmg: lite.rankings?.weeklyUserDamages?.value ?? 0,
+        totalDmg: lite.stats?.damagesCount ?? lite.rankings?.userDamages?.value ?? 0,
+      } : undefined);
+    }
+
+    const ddAll = [...ddMap.values()]
+      .filter((p) => p.username !== "—" && (p.donation > 0 || p.weeklyDmg > 0))
+      .map((p) => ({
+        ...p,
+        donation: Math.round(p.donation * 100) / 100,
+        weeklyDmg: Math.round(p.weeklyDmg),
+        totalDmg: Math.round(p.totalDmg),
+        donPer1mDmg: p.weeklyDmg > 0 ? Math.round((p.donation / (p.weeklyDmg / 1e6)) * 100) / 100 : null,
+      }))
+      .sort((a, b) => b.donation + b.weeklyDmg / 1000 - (a.donation + a.weeklyDmg / 1000));
+
+    const donorPoints = ddAll.filter((p) => p.donation > 0);
+    const dmgMedian = computeMedian(ddAll.map((p) => p.weeklyDmg));
+    const donMedian = donorPoints.length ? computeMedian(donorPoints.map((p) => p.donation)) : 0;
+    const ddPoints = ddAll.slice(0, 120).map((p) => {
+      const hiDon = p.donation >= Math.max(1, donMedian);
+      const hiDmg = p.weeklyDmg >= Math.max(1, dmgMedian);
+      const quadrant = hiDon && hiDmg ? "champions" : hiDon && !hiDmg ? "patrons" : !hiDon && hiDmg ? "fighters" : "rising";
+      return { ...p, quadrant };
+    });
+    const qCounts = { champions: 0, patrons: 0, fighters: 0, rising: 0 };
+    for (const pt of ddPoints) qCounts[pt.quadrant as keyof typeof qCounts]++;
+
+    const donorDamage = {
+      count: ddPoints.length,
+      donorsCount: ddPoints.filter((p) => p.donation > 0).length,
+      nonDonorsCount: ddPoints.filter((p) => p.donation <= 0).length,
+      pearsonAll: computePearson(ddPoints.map((p) => p.donation), ddPoints.map((p) => p.weeklyDmg)),
+      pearsonDonors: computePearson(donorPoints.map((p) => p.donation), donorPoints.map((p) => p.weeklyDmg)),
+      medianDonation: Math.round(donMedian * 100) / 100,
+      medianWeeklyDmg: Math.round(dmgMedian),
+      totalDonations: Math.round(ddPoints.reduce((s, p) => s + p.donation, 0) * 100) / 100,
+      totalWeeklyDmg: Math.round(ddPoints.reduce((s, p) => s + p.weeklyDmg, 0)),
+      quadrants: qCounts,
+      points: ddPoints,
+    };
+
     const payload = {
       fetchedAt,
       source: "api2.warera.io/trpc",
@@ -934,6 +1069,7 @@ export async function GET(req: NextRequest) {
         iraq: iraqMus,
         others: otherMus,
       },
+      parties: iraqParties,
       burn,
       pathfinder,
       heatmap,
@@ -941,6 +1077,7 @@ export async function GET(req: NextRequest) {
       migration,
       wealth,
       hallOfFame,
+      donorDamage,
     };
 
     cacheSet(CACHE_KEY, payload, CACHE_TTL_MS);

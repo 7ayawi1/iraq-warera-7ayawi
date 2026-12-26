@@ -693,3 +693,46 @@ html.light .p2-badge.pasta { color: #0369a1; }
   transition: all 0.15s ease;
 }
 .p2-btn-ghost:hover { border-color: var(--gold); color: var(--gold-bright); }
+
+/* Donations vs Weekly Damage Scatter Plot */
+.p2-scatter-wrap {
+  width: 100%;
+  overflow-x: auto;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 10px 8px 4px;
+  margin-bottom: 12px;
+}
+.p2-scatter-svg {
+  width: 100%;
+  min-width: 560px;
+  height: auto;
+  display: block;
+}
+.p2-scatter-dot {
+  cursor: pointer;
+  transition: transform 0.14s ease, fill-opacity 0.14s ease;
+}
+.p2-scatter-dot:hover {
+  fill-opacity: 1;
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+.p2-dd-inspector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: linear-gradient(135deg, rgba(16, 42, 33, 0.85), rgba(9, 20, 16, 0.92));
+  border: 1px solid rgba(212, 165, 58, 0.35);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+html.light .p2-dd-inspector {
+  background: linear-gradient(135deg, #f3faf6, #eef4f1);
+}
+.p2-row-active td {
+  background: rgba(212, 165, 58, 0.1) !important;
+}

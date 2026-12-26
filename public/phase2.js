@@ -52,13 +52,16 @@
     pfFilter: "all", // all | hostile | clean
 
     // Analytics state
-    analyticsSub: "heat", // heat | migration | wealth | hof | history14
+    analyticsSub: "heat", // heat | migration | wealth | hof | history14 | donorDmg
     heatFilter: "all", // all | iraq | pasta | bounty
     selectedBattleId: null,
     wealthBracketId: null,
     hofCat: "totalDmg", // totalDmg | weeklyDmg | wealth | level | donors | bounty | casesOpened
     h14Metric: "battles", // battles | transfers | donations | citizens
     h14EventFilter: "all",
+    ddScale: "log", // log | linear
+    ddFilter: "all", // all | champions | patrons | fighters | rising
+    ddSelectedId: null,
 
     // Watchlist & Command Palette
     watchlist: loadJson(WATCH_KEY, []),
@@ -257,6 +260,20 @@
         { k: "mercenaryReputation", label: "سمعة المرتزقة", fmt },
         { k: "hqLevel", label: "مستوى المقر HQ", fmt },
         { k: "dormLevel", label: "مستوى السكن", fmt },
+      ];
+    }
+    if (mode === "party") {
+      return [
+        { k: "memberCount", label: "عدد الأعضاء", fmt },
+        { k: "congressSeats", label: "مقاعد الكونغرس الفعلية", fmt },
+        { k: "congressListCount", label: "مرشحو الكونغرس", fmt },
+        { k: "councilCount", label: "أعضاء المجلس", fmt },
+        { k: "activeMembers", label: "النشطون (عيّنة)", fmt },
+        { k: "avgLevel", label: "متوسط المستوى", fmt: (v) => "Lv." + Number(v || 0).toFixed(1) },
+        { k: "weeklyDmg", label: "ضرر الأسبوع (عيّنة)", fmt: fmtShort },
+        { k: "totalDmg", label: "الضرر الكلي (عيّنة)", fmt: fmtShort },
+        { k: "totalWealth", label: "الثروة المجمّعة (عيّنة)", fmt: (v) => "$" + fmtShort(v) },
+        { k: "ageDays", label: "عمر الحزب (يوم)", fmt },
       ];
     }
     return [
@@ -481,12 +498,17 @@
     const otherMus = p2.intel?.mus?.others || [];
     const allPlayers = p2.helpers.getAppData?.()?.players || [];
 
+    const iraqParties = p2.intel?.parties || p2.helpers.getAppData?.()?.parties || [];
+
     const optionsList = (mode) => {
       if (mode === "country") {
         return `<datalist id="p2-vs-list">${countries.map((c) => `<option value="${esc(c.code)}">${esc(countryArName(c.code, c.name))} (${esc(c.name)})</option>`).join("")}</datalist>`;
       }
       if (mode === "mu") {
         return `<datalist id="p2-vs-list">${[...iraqMus, ...otherMus].map((m) => `<option value="${esc(m.name)}">${esc(m.name)}${m.isIraqMu ? " 🇮🇶" : ""}</option>`).join("")}</datalist>`;
+      }
+      if (mode === "party") {
+        return `<datalist id="p2-vs-list">${iraqParties.map((pt) => `<option value="${esc(pt.name)}">${esc(pt.name)}${pt.isRuling ? " 👑" : ""} (${pt.memberCount || 0} عضو)</option>`).join("")}</datalist>`;
       }
       return `<datalist id="p2-vs-list">${allPlayers.slice(0, 60).map((p) => `<option value="${esc(p.username)}">${esc(p.username)}</option>`).join("")}</datalist>`;
     };
@@ -498,6 +520,12 @@
           { a: "iq", b: "sa", lbl: "العراق vs السعودية" },
           { a: "iq", b: "eg", lbl: "العراق vs مصر" },
           { a: "iq", b: "it", lbl: "العراق vs إيطاليا" },
+        ]
+      : p2.vsMode === "party"
+      ? [
+          ...(iraqParties.length >= 2 ? [{ a: iraqParties[0].name, b: iraqParties[1].name, lbl: `${iraqParties[0].name} vs ${iraqParties[1].name}` }] : []),
+          ...(iraqParties.length >= 3 ? [{ a: iraqParties[0].name, b: iraqParties[2].name, lbl: `${iraqParties[0].name} vs ${iraqParties[2].name}` }] : []),
+          ...(iraqParties.length >= 4 ? [{ a: iraqParties[1].name, b: iraqParties[3].name, lbl: `${iraqParties[1].name} vs ${iraqParties[3].name}` }] : []),
         ]
       : p2.vsMode === "player"
       ? [
@@ -542,21 +570,26 @@
           ? `<img class="p2-vs-flag" src="${esc(side.flagUrl)}" alt="${esc(side.name)}" />`
           : (side.avatarUrl ? `<img class="p2-vs-avatar" src="${esc(proxyImg(side.avatarUrl))}" alt="${esc(side.name)}" />` : `<div class="p2-vs-avatar" style="display:flex;align-items:center;justify-content:center;font-weight:900;font-size:1.4rem;color:var(--gold-bright)">${esc((side.name || "?")[0])}</div>`);
 
+      const subHtml = (side) => side.subtitle ? `<div style="font-size:0.74rem;color:var(--text-muted)">${esc(side.subtitle)}</div>` : "";
+
       arenaHtml = `
         <div class="p2-vs-arena">
           <div class="p2-vs-header">
             <div class="p2-vs-side">
               ${imgTag(a)}
-              <div class="p2-vs-name">${esc(mode === "country" ? countryArName(a.code, a.name) : a.name)}</div>
+              <div class="p2-vs-name">${esc(mode === "country" ? countryArName(a.code, a.name) : a.name)} ${mode === "party" && a.isRuling ? `<span class="p2-badge gold">حاكم</span>` : ""}</div>
+              ${mode === "party" ? subHtml(a) : ""}
               <div class="p2-vs-score-pill ${winsA >= winsB ? "win" : ""}">يتفوق في ${winsA} من ${metrics.length}</div>
             </div>
             <div class="p2-vs-emblem">VS</div>
             <div class="p2-vs-side">
               ${imgTag(b)}
-              <div class="p2-vs-name">${esc(mode === "country" ? countryArName(b.code, b.name) : b.name)}</div>
+              <div class="p2-vs-name">${esc(mode === "country" ? countryArName(b.code, b.name) : b.name)} ${mode === "party" && b.isRuling ? `<span class="p2-badge gold">حاكم</span>` : ""}</div>
+              ${mode === "party" ? subHtml(b) : ""}
               <div class="p2-vs-score-pill ${winsB >= winsA ? "win" : ""}">يتفوق في ${winsB} من ${metrics.length}</div>
             </div>
           </div>
+          ${mode === "party" ? `<p class="p2-note" style="margin-bottom:12px">ℹ️ عدد الأعضاء ومقاعد الكونغرس والمجلس حقيقية بالكامل، بينما تُحسب قوة الضرر والثروة ومتوسط المستوى من عيّنة تصل إلى 20 عضواً (بأولوية القائد وأمين الصندوق والمجلس ومرشحي الكونغرس).</p>` : ""}
           ${rowsHtml}
           <div class="p2-btn-row" style="justify-content:center;margin-top:16px">
             <button type="button" class="btn-primary" id="p2-vs-png-btn">🖼️ نسخ / تحميل صورة PNG</button>
@@ -572,6 +605,7 @@
           <div class="p2-section-title">⚔️ مقارنة المواجهات (Versus Arena)</div>
           <div class="p1-subtabs">
             <button type="button" class="p1-subtab ${p2.vsMode === "country" ? "active" : ""}" data-p2-vsmode="country">دولة vs دولة</button>
+            <button type="button" class="p1-subtab ${p2.vsMode === "party" ? "active" : ""}" data-p2-vsmode="party">حزب vs حزب</button>
             <button type="button" class="p1-subtab ${p2.vsMode === "mu" ? "active" : ""}" data-p2-vsmode="mu">وحدة vs وحدة</button>
             <button type="button" class="p1-subtab ${p2.vsMode === "player" ? "active" : ""}" data-p2-vsmode="player">لاعب vs لاعب</button>
           </div>
@@ -580,12 +614,12 @@
         <form id="p2-vs-form" class="p2-vs-form">
           <div class="p2-field">
             <label>الطرف الأول (الأخضر)</label>
-            <input id="p2-vs-a" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputA)}" placeholder="${p2.vsMode === "country" ? "iq أو Iraq" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
+            <input id="p2-vs-a" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputA)}" placeholder="${p2.vsMode === "country" ? "iq أو Iraq" : p2.vsMode === "party" ? "اسم الحزب الأول" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
           </div>
           <button type="button" class="p2-vs-swap" id="p2-vs-swap" title="تبديل الطرفين">⇄</button>
           <div class="p2-field">
             <label>الطرف الثاني (الذهبي)</label>
-            <input id="p2-vs-b" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputB)}" placeholder="${p2.vsMode === "country" ? "ir أو tr أو sa" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
+            <input id="p2-vs-b" list="p2-vs-list" class="p2-input" value="${esc(p2.vsInputB)}" placeholder="${p2.vsMode === "country" ? "ir أو tr أو sa" : p2.vsMode === "party" ? "اسم الحزب الثاني" : p2.vsMode === "mu" ? "اسم الوحدة" : "اسم اللاعب"}" />
           </div>
           <button type="submit" class="btn-primary">قارن الآن</button>
         </form>
@@ -823,6 +857,7 @@
 
     let body = "";
     if (p2.analyticsSub === "heat") body = renderHeatmap();
+    else if (p2.analyticsSub === "donorDmg") body = renderDonorVsDmg();
     else if (p2.analyticsSub === "migration") body = renderMigration();
     else if (p2.analyticsSub === "wealth") body = renderWealth();
     else if (p2.analyticsSub === "hof") body = renderHallOfFame();
@@ -832,6 +867,7 @@
       <div class="p1-toolbar">
         <div class="p1-subtabs">
           <button type="button" class="p1-subtab ${p2.analyticsSub === "heat" ? "active" : ""}" data-p2-asub="heat">🔥 خريطة المعارك</button>
+          <button type="button" class="p1-subtab ${p2.analyticsSub === "donorDmg" ? "active" : ""}" data-p2-asub="donorDmg">📈 التبرعات vs الدامج</button>
           <button type="button" class="p1-subtab ${p2.analyticsSub === "migration" ? "active" : ""}" data-p2-asub="migration">✈️ السكان والهجرة</button>
           <button type="button" class="p1-subtab ${p2.analyticsSub === "wealth" ? "active" : ""}" data-p2-asub="wealth">💰 توزيع الثروة</button>
           <button type="button" class="p1-subtab ${p2.analyticsSub === "hof" ? "active" : ""}" data-p2-asub="hof">🏆 قاعة المشاهير</button>
@@ -963,6 +999,212 @@
           `;
         }).join("")}
       </div>
+    `;
+  }
+
+  function renderDonorVsDmg() {
+    const dd = p2.intel?.donorDamage;
+    if (!dd || !Array.isArray(dd.points) || !dd.points.length) {
+      return `<section class="p2-card"><p class="p2-note">لا تتوفر بيانات كافية لرسم العلاقة بين التبرعات والدامج الأسبوعي حالياً — اضغط تحديث لإعادة الفحص.</p></section>`;
+    }
+
+    const qMeta = {
+      champions: { label: "أبطال العطاء والقتال", color: "#34d399", badge: "iraq" },
+      patrons: { label: "داعمون ماليون", color: "#f0c65f", badge: "gold" },
+      fighters: { label: "مقاتلون بتبرع قليل/صفر", color: "#f87171", badge: "enemy" },
+      rising: { label: "صاعدون / دعم مطلوب", color: "#7dd3fc", badge: "pasta" },
+    };
+
+    const corrLabel = (r) => {
+      const a = Math.abs(r);
+      const dir = r > 0.05 ? "طردي" : r < -0.05 ? "عكسي" : "شبه معدوم";
+      if (a >= 0.65) return `${dir} قوي`;
+      if (a >= 0.35) return `${dir} متوسط`;
+      if (a >= 0.15) return `${dir} ضعيف`;
+      return "ضعيف جداً / لا يوجد";
+    };
+
+    const filtered = p2.ddFilter === "all" ? dd.points : dd.points.filter((p) => p.quadrant === p2.ddFilter);
+    const selected = dd.points.find((p) => p._id === p2.ddSelectedId) || filtered[0] || dd.points[0];
+
+    // SVG scatter plot geometry (LTR numeric axes inside RTL layout)
+    const W = 820, H = 370;
+    const padL = 72, padR = 26, padT = 26, padB = 46;
+    const innerW = W - padL - padR;
+    const innerH = H - padT - padB;
+    const useLog = p2.ddScale === "log";
+
+    const tx = (v) => useLog ? Math.log10(Math.max(0, Number(v || 0)) + 1) : Math.max(0, Number(v || 0));
+    const ty = (v) => useLog ? Math.log10(Math.max(0, Number(v || 0)) + 1) : Math.max(0, Number(v || 0));
+
+    const maxX = Math.max(1, ...dd.points.map((p) => tx(p.donation)));
+    const maxY = Math.max(1, ...dd.points.map((p) => ty(p.weeklyDmg)));
+    const sx = (v) => padL + (tx(v) / maxX) * innerW;
+    const sy = (v) => padT + innerH - (ty(v) / maxY) * innerH;
+
+    const medX = sx(Math.max(1, dd.medianDonation || 0));
+    const medY = sy(Math.max(1, dd.medianWeeklyDmg || 0));
+
+    const xTicks = useLog
+      ? [0, 10, 100, 1000, 10000, 100000].filter((v) => tx(v) <= maxX * 1.02)
+      : [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(maxX * f));
+    const yTicks = useLog
+      ? [0, 1000, 10000, 100000, 1000000, 10000000].filter((v) => ty(v) <= maxY * 1.02)
+      : [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(maxY * f));
+
+    // Simple OLS trend line on plotted scale
+    const ptsT = dd.points.map((p) => ({ x: tx(p.donation), y: ty(p.weeklyDmg) }));
+    const nT = ptsT.length;
+    const mxT = ptsT.reduce((s, p) => s + p.x, 0) / nT;
+    const myT = ptsT.reduce((s, p) => s + p.y, 0) / nT;
+    let numT = 0, denT = 0;
+    for (const p of ptsT) { numT += (p.x - mxT) * (p.y - myT); denT += (p.x - mxT) * (p.x - mxT); }
+    const slope = denT > 0 ? numT / denT : 0;
+    const intercept = myT - slope * mxT;
+    const trendY1 = Math.max(0, Math.min(maxY, intercept));
+    const trendY2 = Math.max(0, Math.min(maxY, intercept + slope * maxX));
+    const svgLineY1 = padT + innerH - (trendY1 / maxY) * innerH;
+    const svgLineY2 = padT + innerH - (trendY2 / maxY) * innerH;
+
+    const avgDonPer1m = dd.totalWeeklyDmg > 0 ? (dd.totalDonations / (dd.totalWeeklyDmg / 1e6)) : 0;
+
+    return `
+      <div class="p1-kpi-grid">
+        <div class="p1-kpi ${dd.pearsonAll >= 0.3 ? "emerald" : dd.pearsonAll <= -0.15 ? "crimson" : "gold"}">
+          <span class="p1-kpi-label">معامل الارتباط (Pearson r)</span>
+          <span class="p1-kpi-val mono">${dd.pearsonAll >= 0 ? "+" : ""}${dd.pearsonAll.toFixed(2)}</span>
+          <span class="p1-kpi-sub">${corrLabel(dd.pearsonAll)} (المتبرعون فقط: ${dd.pearsonDonors >= 0 ? "+" : ""}${dd.pearsonDonors.toFixed(2)})</span>
+        </div>
+        <div class="p1-kpi emerald">
+          <span class="p1-kpi-label">أبطال العطاء والقتال</span>
+          <span class="p1-kpi-val mono">${dd.quadrants.champions}</span>
+          <span class="p1-kpi-sub">تبرع ≥ $${fmtShort(dd.medianDonation)} ودامج ≥ ${fmtShort(dd.medianWeeklyDmg)}</span>
+        </div>
+        <div class="p1-kpi crimson">
+          <span class="p1-kpi-label">مقاتلون بدون تبرع كافٍ</span>
+          <span class="p1-kpi-val mono">${dd.quadrants.fighters}</span>
+          <span class="p1-kpi-sub">نشطون قتالياً لكن تبرعهم أقل من الوسيط</span>
+        </div>
+        <div class="p1-kpi gold">
+          <span class="p1-kpi-label">إجمالي العيّنة / نسبة الدعم</span>
+          <span class="p1-kpi-val mono">$${fmtShort(dd.totalDonations)}</span>
+          <span class="p1-kpi-sub">${dd.donorsCount} متبرع · $${avgDonPer1m.toFixed(2)} لكل 1M ضرر</span>
+        </div>
+      </div>
+
+      <section class="p2-card p2-card-gold">
+        <div class="p2-section-head">
+          <div class="p2-section-title">📈 علاقة التبرعات بالدامج الأسبوعي (${dd.count} لاعب عراقي)</div>
+          <div class="p2-btn-row">
+            <div class="p1-subtabs">
+              <button type="button" class="p1-subtab ${useLog ? "active" : ""}" data-p2-ddscale="log">لوغاريتمي (Log)</button>
+              <button type="button" class="p1-subtab ${!useLog ? "active" : ""}" data-p2-ddscale="linear">خطي (Linear)</button>
+            </div>
+            <button type="button" class="p2-btn-ghost" id="p2-dd-copy">📋 نسخ التحليل لديسكورد</button>
+          </div>
+        </div>
+
+        <div class="p1-chip-row">
+          <button type="button" class="p1-chip ${p2.ddFilter === "all" ? "active" : ""}" data-p2-ddfilter="all">الكل (${dd.count})</button>
+          <button type="button" class="p1-chip ${p2.ddFilter === "champions" ? "active" : ""}" data-p2-ddfilter="champions">🟢 أبطال (${dd.quadrants.champions})</button>
+          <button type="button" class="p1-chip ${p2.ddFilter === "patrons" ? "active" : ""}" data-p2-ddfilter="patrons">🟡 داعمون (${dd.quadrants.patrons})</button>
+          <button type="button" class="p1-chip ${p2.ddFilter === "fighters" ? "active" : ""}" data-p2-ddfilter="fighters">🔴 مقاتلون بدون تبرع كافٍ (${dd.quadrants.fighters})</button>
+          <button type="button" class="p1-chip ${p2.ddFilter === "rising" ? "active" : ""}" data-p2-ddfilter="rising">🔵 صاعدون (${dd.quadrants.rising})</button>
+        </div>
+
+        <div class="p2-scatter-wrap" dir="ltr">
+          <svg viewBox="0 0 ${W} ${H}" class="p2-scatter-svg" role="img" aria-label="التبرعات مقابل الدامج الأسبوعي">
+            <!-- Quadrant backgrounds -->
+            <rect x="${medX}" y="${padT}" width="${Math.max(0, W - padR - medX)}" height="${Math.max(0, medY - padT)}" fill="rgba(52,211,153,0.06)" />
+            <rect x="${padL}" y="${padT}" width="${Math.max(0, medX - padL)}" height="${Math.max(0, medY - padT)}" fill="rgba(248,113,113,0.05)" />
+            <rect x="${medX}" y="${medY}" width="${Math.max(0, W - padR - medX)}" height="${Math.max(0, padT + innerH - medY)}" fill="rgba(240,198,95,0.05)" />
+
+            <!-- Grid lines & ticks -->
+            ${yTicks.map((t) => {
+              const py = sy(t);
+              return `<g>
+                <line x1="${padL}" y1="${py}" x2="${W - padR}" y2="${py}" stroke="rgba(158,181,170,0.14)" stroke-width="1" />
+                <text x="${padL - 8}" y="${py + 4}" text-anchor="end" fill="#9eb5aa" font-size="11" font-family="IBM Plex Mono, monospace">${fmtShort(t)}</text>
+              </g>`;
+            }).join("")}
+            ${xTicks.map((t) => {
+              const px = sx(t);
+              return `<g>
+                <line x1="${px}" y1="${padT}" x2="${px}" y2="${padT + innerH}" stroke="rgba(158,181,170,0.12)" stroke-width="1" />
+                <text x="${px}" y="${padT + innerH + 18}" text-anchor="middle" fill="#9eb5aa" font-size="11" font-family="IBM Plex Mono, monospace">$${fmtShort(t)}</text>
+              </g>`;
+            }).join("")}
+
+            <!-- Axes -->
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + innerH}" stroke="rgba(158,181,170,0.45)" stroke-width="1.2" />
+            <line x1="${padL}" y1="${padT + innerH}" x2="${W - padR}" y2="${padT + innerH}" stroke="rgba(158,181,170,0.45)" stroke-width="1.2" />
+
+            <!-- Median dividers -->
+            <line x1="${medX}" y1="${padT}" x2="${medX}" y2="${padT + innerH}" stroke="rgba(240,198,95,0.45)" stroke-dasharray="5 5" stroke-width="1.2" />
+            <line x1="${padL}" y1="${medY}" x2="${W - padR}" y2="${medY}" stroke="rgba(240,198,95,0.45)" stroke-dasharray="5 5" stroke-width="1.2" />
+
+            <!-- Trend line -->
+            <line x1="${padL}" y1="${svgLineY1}" x2="${W - padR}" y2="${svgLineY2}" stroke="rgba(56,189,248,0.65)" stroke-dasharray="6 4" stroke-width="1.8" />
+
+            <!-- Quadrant corner hints -->
+            <text x="${W - padR - 8}" y="${padT + 16}" text-anchor="end" fill="#34d399" font-size="11" font-weight="700" font-family="Cairo, sans-serif">أبطال العطاء والقتال</text>
+            <text x="${padL + 8}" y="${padT + 16}" text-anchor="start" fill="#f87171" font-size="11" font-weight="700" font-family="Cairo, sans-serif">مقاتلون بتبرع قليل</text>
+            <text x="${W - padR - 8}" y="${padT + innerH - 8}" text-anchor="end" fill="#f0c65f" font-size="11" font-weight="700" font-family="Cairo, sans-serif">داعمون ماليون</text>
+
+            <!-- Axis titles -->
+            <text x="${padL + innerW / 2}" y="${H - 8}" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="700" font-family="Cairo, sans-serif">إجمالي التبرعات ($) ${useLog ? "— مقياس لوغاريتمي" : "— مقياس خطي"}</text>
+            <text x="16" y="${padT + innerH / 2}" transform="rotate(-90 16 ${padT + innerH / 2})" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="700" font-family="Cairo, sans-serif">الدامج الأسبوعي</text>
+
+            <!-- Data points -->
+            ${filtered.map((pt) => {
+              const cx = sx(pt.donation);
+              const cy = sy(pt.weeklyDmg);
+              const isSel = selected && selected._id === pt._id;
+              const col = qMeta[pt.quadrant]?.color || "#7dd3fc";
+              const r = isSel ? 9 : pt.donation > 0 ? 6 : 4.6;
+              return `<circle class="p2-scatter-dot ${isSel ? "selected" : ""}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${col}" fill-opacity="${isSel ? "1" : "0.82"}" stroke="${isSel ? "#ffffff" : "#07140f"}" stroke-width="${isSel ? "2.4" : "1"}" data-p2-ddpt="${esc(pt._id)}"><title>${esc(pt.username)} | تبرع: $${fmt(pt.donation)} | دامج أسبوعي: ${fmtShort(pt.weeklyDmg)}</title></circle>`;
+            }).join("")}
+          </svg>
+        </div>
+
+        ${selected ? `
+          <div class="p2-dd-inspector">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              ${p2.helpers.avatarHtml(selected, "avatar-md", true)}
+              <div>
+                <div style="font-weight:900;font-size:1rem">${esc(selected.username)} <span class="p2-badge ${qMeta[selected.quadrant]?.badge || ""}">${esc(qMeta[selected.quadrant]?.label || "")}</span></div>
+                <div class="mono" style="font-size:0.8rem;color:var(--text-muted);margin-top:3px">Lv.${selected.level || "—"} · تبرع: <strong style="color:var(--gold-bright)">$${fmt(selected.donation)}</strong> · دامج الأسبوع: <strong style="color:#34d399">${fmtShort(selected.weeklyDmg)}</strong> ${selected.donPer1mDmg !== null ? `· $${selected.donPer1mDmg}/1M` : ""}</div>
+              </div>
+            </div>
+            <div class="p2-btn-row">
+              ${starBtn("player", selected._id, selected.username, `تبرع $${fmtShort(selected.donation)} · دامج ${fmtShort(selected.weeklyDmg)}`, "iq")}
+              <button type="button" class="p2-btn-ghost" data-p2-vs-player="${esc(selected.username)}">⚔️ VS</button>
+              <button type="button" class="p2-btn-ghost" data-p2-card-id="${esc(selected._id)}" data-p2-card-cat="donorDmg">🖼 PNG</button>
+            </div>
+          </div>
+        ` : ""}
+      </section>
+
+      <section class="p2-card">
+        <div class="p2-section-title" style="margin-bottom:10px">📋 جدول المقارنة (${filtered.length} لاعب — مرتّب حسب الأهمية)</div>
+        <div class="p2-table-scroll">
+          <table class="p2-table">
+            <thead><tr><th>اللاعب</th><th>الفئة</th><th>التبرعات ($)</th><th>دامج الأسبوع</th><th>$ / 1M ضرر</th><th>إجراءات</th></tr></thead>
+            <tbody>
+              ${filtered.slice(0, 60).map((pt) => `
+                <tr class="${selected && selected._id === pt._id ? "p2-row-active" : ""}" style="cursor:pointer" data-p2-ddpt="${esc(pt._id)}">
+                  <td>${p2.helpers.avatarHtml(pt, "avatar-xs", true)} <strong>${esc(pt.username)}</strong></td>
+                  <td><span class="p2-badge ${qMeta[pt.quadrant]?.badge || ""}">${esc(qMeta[pt.quadrant]?.label || "")}</span></td>
+                  <td class="mono gold-text">$${fmt(pt.donation)}</td>
+                  <td class="mono emerald-text">${fmtShort(pt.weeklyDmg)}</td>
+                  <td class="mono">${pt.donPer1mDmg !== null ? "$" + pt.donPer1mDmg : "—"}</td>
+                  <td><button type="button" class="p2-btn-ghost" data-p2-vs-player="${esc(pt.username)}">VS</button></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
     `;
   }
 
@@ -1450,7 +1692,11 @@
         p2.vsData = null;
         p2.vsErr = "";
         if (mode === "country") { p2.vsInputA = "iq"; p2.vsInputB = "ir"; }
-        else if (mode === "mu") {
+        else if (mode === "party") {
+          const pts = p2.intel?.parties || p2.helpers.getAppData?.()?.parties || [];
+          p2.vsInputA = pts[0]?.name || "";
+          p2.vsInputB = pts[1]?.name || "";
+        } else if (mode === "mu") {
           const mus = p2.intel?.mus?.iraq || [];
           p2.vsInputA = mus[0]?.name || "";
           p2.vsInputB = mus[1]?.name || p2.intel?.mus?.others?.[0]?.name || "";
@@ -1559,12 +1805,33 @@
     const evSel = root.querySelector("#p2-ev-filter");
     if (evSel) evSel.addEventListener("change", (e) => { p2.h14EventFilter = e.target.value; p2.helpers.rerender(); });
 
-    // Open Phase 1 PNG player card from Hall of Fame / Wealth
+    // Donations vs Weekly Damage chart
+    root.querySelectorAll("[data-p2-ddscale]").forEach((b) => b.addEventListener("click", () => { p2.ddScale = b.dataset.p2Ddscale; p2.helpers.rerender(); }));
+    root.querySelectorAll("[data-p2-ddfilter]").forEach((b) => b.addEventListener("click", () => { p2.ddFilter = b.dataset.p2Ddfilter; p2.helpers.rerender(); }));
+    root.querySelectorAll("[data-p2-ddpt]").forEach((el) => el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-p2-vs-player]")) return;
+      p2.ddSelectedId = el.dataset.p2Ddpt;
+      p2.helpers.rerender();
+    }));
+    const ddCopy = root.querySelector("#p2-dd-copy");
+    if (ddCopy) {
+      ddCopy.addEventListener("click", () => {
+        const dd = p2.intel?.donorDamage;
+        if (!dd) return;
+        const champs = (dd.points || []).filter((p) => p.quadrant === "champions").slice(0, 5).map((p) => `• **${p.username}**: $${fmtShort(p.donation)} · دامج أسبوعي ${fmtShort(p.weeklyDmg)}`).join("\n");
+        const fighters = (dd.points || []).filter((p) => p.quadrant === "fighters").slice(0, 5).map((p) => `• **${p.username}**: دامج ${fmtShort(p.weeklyDmg)} · تبرع $${fmtShort(p.donation)}`).join("\n");
+        copyText(`📈 **تحليل العلاقة بين التبرعات والدامج الأسبوعي — العراق (7ayawi)**\n• معامل الارتباط Pearson r: **${dd.pearsonAll >= 0 ? "+" : ""}${dd.pearsonAll.toFixed(2)}** (${dd.count} لاعب)\n• أبطال العطاء والقتال (${dd.quadrants.champions}):\n${champs || "—"}\n• أنشط مقاتلين بتبرع قليل (${dd.quadrants.fighters}):\n${fighters || "—"}`);
+      });
+    }
+
+    // Open Phase 1 PNG player card from Hall of Fame / Wealth / Donations vs Damage
     root.querySelectorAll("[data-p2-card-id]").forEach((b) => {
       b.addEventListener("click", () => {
         const id = b.dataset.p2CardId;
         const cat = b.dataset.p2CardCat;
-        const pool = p2.intel?.hallOfFame?.[cat] || p2.intel?.wealth?.richest || [];
+        const pool = cat === "donorDmg"
+          ? (p2.intel?.donorDamage?.points || [])
+          : (p2.intel?.hallOfFame?.[cat] || p2.intel?.wealth?.richest || []);
         const p = pool.find((x) => x._id === id);
         if (p && window.Phase1?.openCardModal) window.Phase1.openCardModal(p);
       });
@@ -1593,6 +1860,8 @@
     bindEvents,
     openSearch: () => openCmd("search"),
     openWatchlist: () => openCmd("watchlist"),
+    openDonorVsDmg: () => { p2.analyticsSub = "donorDmg"; if (!p2.intel && !p2.intelLoading) fetchIntel(false); },
+    openPartyVersus: (a, b) => { p2.vsMode = "party"; if (a && b) runVersus("party", a, b); },
     toggleWatch,
     updateWatchBadge,
     getIntel: () => p2.intel,
