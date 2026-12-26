@@ -706,6 +706,9 @@
     else if (state.tab === "readiness" && window.Phase1) main.innerHTML = window.Phase1.renderReadiness();
     else if (state.tab === "radar" && window.Phase1) main.innerHTML = window.Phase1.renderRadar();
     else if (state.tab === "newcomers" && window.Phase1) main.innerHTML = window.Phase1.renderNewcomers();
+    else if (state.tab === "versus" && window.Phase2) main.innerHTML = window.Phase2.renderVersus();
+    else if (state.tab === "strategy" && window.Phase2) main.innerHTML = window.Phase2.renderStrategy();
+    else if (state.tab === "analytics" && window.Phase2) main.innerHTML = window.Phase2.renderAnalytics();
     else if (state.tab === "gov") main.innerHTML = renderGov();
     else if (state.tab === "alliance") main.innerHTML = renderAlliance();
     else if (state.tab === "regions") main.innerHTML = renderRegions();
@@ -714,6 +717,9 @@
     bindDynamicEvents();
     if (window.Phase1 && ["readiness", "radar", "newcomers"].includes(state.tab)) {
       window.Phase1.bindEvents(main);
+    }
+    if (window.Phase2 && ["versus", "strategy", "analytics"].includes(state.tab)) {
+      window.Phase2.bindEvents(main);
     }
   }
 
@@ -898,6 +904,24 @@
         getProfile: () => state.userProfile,
         rerender: render,
       });
+    }
+
+    if (window.Phase2) {
+      window.Phase2.configure({
+        showToast,
+        avatarHtml,
+        cname,
+        getAppData: () => state.data,
+        getProfile: () => state.userProfile,
+        switchTab: (tab) => {
+          state.tab = tab;
+          render();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+        rerender: render,
+      });
+      document.getElementById("p2-open-search")?.addEventListener("click", () => window.Phase2.openSearch());
+      document.getElementById("p2-open-watch")?.addEventListener("click", () => window.Phase2.openWatchlist());
     }
 
     loadData(false);
