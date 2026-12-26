@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
-const CACHE_KEY = "iraq:phase2:intel:v2";
+const CACHE_KEY = "iraq:phase2:intel:v3";
 const CACHE_TTL_MS = 3 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -857,14 +857,18 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Also pull a quick fresh slice of top weekly/wealth players if cache is sparse and key is available
-    if (hasKey && playerPool.size < 100) {
-      const topIds = [...playerPool.keys()].slice(0, 20);
-      await mapLimit(topIds, 6, async (id) => {
+    // Always enrich a throttled batch of top Iraqi players (cached 15 min) so Hall of Fame casesOpened works directly
+    const casesMissing = [...playerPool.values()].filter((p) => p.casesOpened > 0).length < 5;
+    if (casesMissing && playerPool.size > 0) {
+      const topIds = [...playerPool.values()]
+        .sort((a, b) => (b.totalDmg || 0) - (a.totalDmg || 0))
+        .slice(0, hasKey ? 24 : 14)
+        .map((p) => p._id);
+      await mapLimit(topIds, hasKey ? 6 : 4, async (id) => {
         if (cacheGet(`fulluser:${id}`)) return;
         const u = await trpcGet("user.getUserById", { userId: id }, headers);
         if (u?._id && u.country === IRAQ_ID) {
-          cacheSet(`fulluser:${id}`, u, 5 * 60 * 1000);
+          cacheSet(`fulluser:${id}`, u, 15 * 60 * 1000);
           playerPool.set(id, {
             _id: u._id,
             username: u.username || "—",

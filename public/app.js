@@ -944,6 +944,11 @@
         showToast,
         getAppData: () => state.data,
         getCurrentTab: () => state.tab,
+        switchTab: (tab) => {
+          state.tab = tab;
+          render();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
         rerender: render,
       });
     }

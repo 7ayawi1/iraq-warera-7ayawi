@@ -29,6 +29,8 @@
     sim: {
       hours: 8,
       attack: 120,
+      maxHp: 100,
+      hpPerHit: 10,
       critChance: 15,
       critDmg: 100,
       ammoType: "ammo", // none | lightAmmo | ammo | heavyAmmo
@@ -86,8 +88,11 @@
     const avgHitDmg = s.attack * ammoMult * (1 + s.pillBonus / 100) * critFactor;
     const totalDmg = avgHitDmg * totalHits;
 
-    // 1 hit consumes ~10 HP → food units needed ≈ totalHits * 10 / foodHealPct
-    const foodNeeded = Math.ceil((totalHits * 10) / foodHealPct);
+    // Accurate food count using player's maxHp and HP cost per hit
+    const maxHp = Math.max(50, Number(s.maxHp || 100));
+    const hpPerHit = Math.max(1, Number(s.hpPerHit || 10));
+    const hpRestoredPerFood = (maxHp * foodHealPct) / 100;
+    const foodNeeded = Math.ceil((totalHits * hpPerHit) / Math.max(1, hpRestoredPerFood));
     const ammoCost = totalHits * ammoPrice;
     const foodCost = foodNeeded * foodPrice;
     const totalCost = ammoCost + foodCost;
@@ -97,12 +102,13 @@
     const net = totalRev - totalCost;
     const costPer1k = totalDmg > 0 ? totalCost / (totalDmg / 1000) : 0;
 
-    return { totalHits, avgHitDmg, totalDmg, foodNeeded, ammoCost, foodCost, totalCost, bountyRev, lootRev, totalRev, net, costPer1k, ammoPrice, foodPrice, livePrices: Boolean(intel?.burn?.prices) };
+    return { totalHits, avgHitDmg, totalDmg, foodNeeded, hpRestoredPerFood, maxHp, hpPerHit, ammoCost, foodCost, totalCost, bountyRev, lootRev, totalRev, net, costPer1k, ammoPrice, foodPrice, livePrices: Boolean(intel?.burn?.prices) };
   }
 
   function renderSimTab() {
     window.Phase2?.ensureIntel?.();
     const intel = window.Phase2?.getIntel?.();
+    const iState = window.Phase2?.getIntelState?.() || {};
     const items = intel?.burn?.economyItems || [];
 
     const combatView = (() => {
@@ -123,7 +129,7 @@
 
         <div class="p1-kpi-grid">
           <div class="p1-kpi gold"><span class="p1-kpi-label">إجمالي الضرر المتوقع</span><span class="p1-kpi-val mono">${fmtShort(r.totalDmg)}</span><span class="p1-kpi-sub">${fmt(r.totalHits)} ضربة · متوسط ${fmtShort(r.avgHitDmg)}</span></div>
-          <div class="p1-kpi crimson"><span class="p1-kpi-label">إجمالي التكلفة</span><span class="p1-kpi-val mono">$${fmtShort(r.totalCost)}</span><span class="p1-kpi-sub">ذخيرة: $${fmtShort(r.ammoCost)} · أكل: $${fmtShort(r.foodCost)} (${r.foodNeeded})</span></div>
+          <div class="p1-kpi crimson"><span class="p1-kpi-label">إجمالي التكلفة</span><span class="p1-kpi-val mono">$${fmtShort(r.totalCost)}</span><span class="p1-kpi-sub">ذخيرة: $${fmtShort(r.ammoCost)} · أكل: $${fmtShort(r.foodCost)} (${r.foodNeeded} · +${r.hpRestoredPerFood.toFixed(0)} HP)</span></div>
           <div class="p1-kpi emerald"><span class="p1-kpi-label">العائد المتوقع</span><span class="p1-kpi-val mono">$${fmtShort(r.totalRev)}</span><span class="p1-kpi-sub">بونتي: $${fmtShort(r.bountyRev)} · لوت: $${fmtShort(r.lootRev)}</span></div>
           <div class="p1-kpi cyan"><span class="p1-kpi-label">تكلفة كل 1K ضرر</span><span class="p1-kpi-val mono">$${r.costPer1k.toFixed(3)}</span><span class="p1-kpi-sub">نقطة التعادل: $${r.costPer1k.toFixed(3)} / 1K</span></div>
         </div>
@@ -132,6 +138,8 @@
           <div class="p2-section-title" style="margin-bottom:10px">⚙️ إعدادات البيلد والمحاكي</div>
           <div class="p3-sim-grid">
             <div class="p2-field"><label>الهجوم (Attack)</label><input class="p2-input mono" type="number" id="p3-attack" value="${s.attack}" /></div>
+            <div class="p2-field"><label>أقصى صحة (Max HP)</label><input class="p2-input mono" type="number" min="50" id="p3-maxhp" value="${s.maxHp}" /></div>
+            <div class="p2-field"><label>استهلاك HP / ضربة</label><input class="p2-input mono" type="number" min="1" id="p3-hpph" value="${s.hpPerHit}" /></div>
             <div class="p2-field"><label>فرصة الحرجة %</label><input class="p2-input mono" type="number" id="p3-crit" value="${s.critChance}" /></div>
             <div class="p2-field"><label>ضرر الحرجة %</label><input class="p2-input mono" type="number" id="p3-critdmg" value="${s.critDmg}" /></div>
             <div class="p2-field"><label>ضربات / ساعة</label><input class="p2-input mono" type="number" id="p3-hph" value="${s.hitsPerHour}" /></div>
@@ -145,9 +153,9 @@
             </div>
             <div class="p2-field"><label>نوع الأكل</label>
               <select class="p2-select" id="p3-food">
-                <option value="bread" ${s.foodType === "bread" ? "selected" : ""}>خبز (+10% HP)</option>
-                <option value="steak" ${s.foodType === "steak" ? "selected" : ""}>ستيك (+20% HP)</option>
-                <option value="cookedFish" ${s.foodType === "cookedFish" ? "selected" : ""}>سمك مطبوخ (+35% HP)</option>
+                <option value="bread" ${s.foodType === "bread" ? "selected" : ""}>خبز (+10% من Max HP)</option>
+                <option value="steak" ${s.foodType === "steak" ? "selected" : ""}>ستيك (+20% من Max HP)</option>
+                <option value="cookedFish" ${s.foodType === "cookedFish" ? "selected" : ""}>سمك مطبوخ (+35% من Max HP)</option>
               </select>
             </div>
             <div class="p2-field"><label>بونص الحبة %</label>
@@ -160,7 +168,7 @@
             <div class="p2-field"><label>بونتي لكل 1K ($)</label><input class="p2-input mono" step="0.01" type="number" id="p3-bounty" value="${s.bountyPer1k}" /></div>
             <div class="p2-field"><label>قيمة لوت متوقعة / 1K</label><input class="p2-input mono" step="0.01" type="number" id="p3-loot" value="${s.lootBonusPer1k}" /></div>
           </div>
-          <p class="p2-note" style="margin:0">💡 تقدير تفاعلي مبني على أسعار السوق الحية من <span class="mono">itemTrading.getPrices</span>: الخبز <span class="mono">$${r.foodPrice.toFixed(2)}</span> · الذخيرة المختارة <span class="mono">$${r.ammoPrice.toFixed(2)}</span>.</p>
+          <p class="p2-note" style="margin:0">💡 معادلة الأكل الدقيقة: <span class="mono">عدد الأكل = (الضربات × HP/ضربة) ÷ (Max HP × نسبة الشفاء%)</span> — حالياً الحبة الواحدة تعيد <span class="mono">+${r.hpRestoredPerFood.toFixed(1)} HP</span>.</p>
         </section>
       `;
     })();
@@ -201,10 +209,16 @@
                 </tbody>
               </table>
             </div>
-          ` : `<div class="loading-box"><div class="spinner"></div><p>جاري تحميل أسعار السوق الحية من WarEra...</p></div>`}
+          ` : iState.err
+            ? `<div class="panel" style="text-align:center"><p class="crimson-text" style="margin-bottom:10px">تعذّر تحميل الأسعار الحية: ${esc(iState.err)}</p><button type="button" class="btn-primary" id="p3-intel-retry">إعادة المحاولة</button></div>`
+            : `<div class="loading-box"><div class="spinner"></div><p>جاري تحميل أسعار السوق الحية من WarEra...</p></div>`}
         </section>
       `;
     })();
+
+    const errBanner = iState.err
+      ? `<div class="p2-note" style="border-color:rgba(239,68,68,0.45);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span class="crimson-text">⚠️ تعذّر تحديث الأسعار الحية (${esc(iState.err)}) — تُستخدم أسعار مرجعية مؤقتاً.</span><button type="button" class="p2-btn-ghost" id="p3-intel-retry">↻ إعادة المحاولة</button></div>`
+      : "";
 
     return `
       <div class="p1-toolbar">
@@ -213,6 +227,7 @@
           <button type="button" class="p1-subtab ${p3.simSub === "economy" ? "active" : ""}" data-p3-sub="economy">🏭 مُحسّن الشركات (G/PP)</button>
         </div>
       </div>
+      ${errBanner}
       ${p3.simSub === "combat" ? combatView : ecoView}
     `;
   }
@@ -222,18 +237,28 @@
     const tab = p3.helpers.getCurrentTab?.() || "overview";
     const app = p3.helpers.getAppData?.();
     const intel = window.Phase2?.getIntel?.();
+    const iState = window.Phase2?.getIntelState?.() || {};
     const stock = window.Phase2?.getStock?.() || {};
+    const hasRealStock = Number(stock.updatedAt || 0) > 0;
     const tips = [];
     const cmdLines = [`📣 **توجيه قيادي — موقع العراق (7ayawi)**`];
 
+    if (iState.err && !intel) {
+      tips.push({ cls: "crit", title: "⚠️ تعذّر جلب البيانات الحية", text: iState.err });
+    }
+
     if (intel?.burn) {
       const b = intel.burn;
-      const oilDays = b.oilPerHour > 0 ? Number(stock.oil || 0) / (b.oilPerHour * 24) : 99;
-      if (oilDays < 3) {
-        tips.push({ cls: "crit", title: "🛢️ تحذير نفط حرج!", text: `النفط المتاح (${fmt(stock.oil)}) يكفي تقريباً ${oilDays.toFixed(1)} يوم فقط (الاستهلاك ${fmt(b.oilPerDay)}/يوم).` });
-        cmdLines.push(`• عاجل لوزارة الاقتصاد: تزويد الخزينة بـ **${fmt(Math.ceil(b.oilPerDay * 3))} نفط** لتغطية 3 أيام.`);
+      if (!hasRealStock) {
+        tips.push({ cls: "warn", title: "🛢️ لم يُدخل المخزون الحقيقي بعد", text: `الاستهلاك اليومي الفعلي ${fmt(b.oilPerDay)} نفط ($${fmt(b.dailyOilCostUsd)}) — أدخل مخزون الورق والنفط الحقيقي في تبويب «التوسع والموارد» لتفعيل تحذيرات النقص الدقيقة.` });
       } else {
-        tips.push({ cls: "", title: "🛢️ وضع النفط مستقر", text: `الاستهلاك اليومي ${fmt(b.oilPerDay)} نفط ($${fmt(b.dailyOilCostUsd)}). خزينة العراق: $${fmt(b.countryMoney)}.` });
+        const oilDays = b.oilPerHour > 0 ? Number(stock.oil || 0) / (b.oilPerHour * 24) : 99;
+        if (oilDays < 3) {
+          tips.push({ cls: "crit", title: "🛢️ تحذير نفط حرج!", text: `النفط المسجّل (${fmt(stock.oil)}) يكفي تقريباً ${oilDays.toFixed(1)} يوم فقط (الاستهلاك ${fmt(b.oilPerDay)}/يوم).` });
+          cmdLines.push(`• عاجل لوزارة الاقتصاد: تزويد الخزينة بـ **${fmt(Math.ceil(b.oilPerDay * 3))} نفط** لتغطية 3 أيام.`);
+        } else {
+          tips.push({ cls: "", title: "🛢️ وضع النفط مستقر", text: `الاستهلاك اليومي ${fmt(b.oilPerDay)} نفط ($${fmt(b.dailyOilCostUsd)}). خزينة العراق: $${fmt(b.countryMoney)}.` });
+        }
       }
       if (b.economyItems?.length) {
         const best = b.economyItems[0];
@@ -261,7 +286,7 @@
     }
 
     if (!tips.length) {
-      tips.push({ cls: "", title: "ℹ️ جاري جمع الأرقام", text: "افتح تبويب التوسع والموارد أو التحليلات لتحميل جميع البيانات الحية وسيُحدّث المستشار توصياته تلقائياً." });
+      tips.push({ cls: "", title: "ℹ️ جاري جمع الأرقام", text: "سيُحدّث المستشار توصياته تلقائياً فور وصول البيانات الحية من WarEra." });
     }
 
     return { tab, tips, commandText: cmdLines.join("\n") };
@@ -313,6 +338,8 @@
       if (el) el.addEventListener("change", (e) => { p3.sim[key] = e.target.value; p3.helpers.rerender(); });
     };
     bindNum("#p3-attack", "attack");
+    bindNum("#p3-maxhp", "maxHp");
+    bindNum("#p3-hpph", "hpPerHit");
     bindNum("#p3-crit", "critChance");
     bindNum("#p3-critdmg", "critDmg");
     bindNum("#p3-hph", "hitsPerHour");
@@ -325,10 +352,14 @@
     bindNum("#p3-ppw", "ppPerWorker");
     bindNum("#p3-tool", "toolBonusPct");
 
+    root.querySelectorAll("#p3-intel-retry").forEach((btn) => {
+      btn.addEventListener("click", () => window.Phase2?.retryIntel?.());
+    });
+
     const sc = root.querySelector("#p3-sim-copy");
     if (sc) sc.addEventListener("click", () => {
       const r = calcCombatSim();
-      copyText(`⚔️ **محاكاة قتال ${p3.sim.hours} ساعات (موقع العراق — 7ayawi)**\n• الهجوم: ${p3.sim.attack} · الحرجة: ${p3.sim.critChance}% (${p3.sim.critDmg}%)\n• الضرر المتوقع: **${fmtShort(r.totalDmg)}** (${r.totalHits} ضربة)\n• التكلفة: **$${fmtShort(r.totalCost)}** · العائد: **$${fmtShort(r.totalRev)}**\n• الصافي: **${r.net >= 0 ? "+" : ""}$${fmtShort(r.net)}**`);
+      copyText(`⚔️ **محاكاة قتال ${p3.sim.hours} ساعات (موقع العراق — 7ayawi)**\n• الهجوم: ${p3.sim.attack} · Max HP: ${r.maxHp} · الحرجة: ${p3.sim.critChance}% (${p3.sim.critDmg}%)\n• الضرر المتوقع: **${fmtShort(r.totalDmg)}** (${r.totalHits} ضربة)\n• الأكل المطلوب: **${r.foodNeeded}** · التكلفة: **$${fmtShort(r.totalCost)}** · العائد: **$${fmtShort(r.totalRev)}**\n• الصافي: **${r.net >= 0 ? "+" : ""}$${fmtShort(r.net)}**`);
     });
     const ec = root.querySelector("#p3-eco-copy");
     if (ec) ec.addEventListener("click", () => {
@@ -349,6 +380,8 @@
     document.body.appendChild(fab);
   }
 
+  const SIMPLE_HIDDEN_TABS = ["readiness", "newcomers", "strategy", "analytics", "api"];
+
   window.Phase3 = {
     configure(h) {
       Object.assign(p3.helpers, h);
@@ -358,11 +391,15 @@
         p3.simpleMode = !p3.simpleMode;
         localStorage.setItem(MODE_KEY, p3.simpleMode ? "1" : "0");
         applySimpleMode();
+        if (p3.simpleMode && SIMPLE_HIDDEN_TABS.includes(p3.helpers.getCurrentTab?.())) {
+          p3.helpers.switchTab?.("overview");
+        }
         toast(p3.simpleMode ? "تم تفعيل الوضع المبسّط (إخفاء التبويبات المتقدمة)" : "تم تفعيل الوضع المتقدّم (عرض كل التبويبات)");
       });
     },
     renderSimTab,
     bindEvents,
     openAdvisor: () => { p3.advisorOpen = true; renderAdvisorDrawer(); },
+    refreshAdvisor: () => { if (p3.advisorOpen) renderAdvisorDrawer(); },
   };
 })();

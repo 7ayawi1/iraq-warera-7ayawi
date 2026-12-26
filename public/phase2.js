@@ -176,6 +176,7 @@
     } finally {
       p2.intelLoading = false;
       p2.helpers.rerender();
+      window.Phase3?.refreshAdvisor?.();
     }
   }
 
@@ -190,26 +191,42 @@
           p2.stock = { ...p2.stock, ...t };
           saveJson(STOCK_KEY, p2.stock);
           p2.helpers.rerender();
+          window.Phase3?.refreshAdvisor?.();
         }
       }
     } catch {}
   }
 
   async function saveStock(next) {
+    const token = window.MediaHub?.getToken?.() || "";
     const updated = { ...p2.stock, ...next, updatedAt: Date.now() };
-    p2.stock = updated;
-    saveJson(STOCK_KEY, updated);
-    let remoteSaved = false;
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
     try {
       const res = await fetch(`/api/country-state/${IRAQ_ID}/treasury`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers,
+        credentials: "same-origin",
         body: JSON.stringify(updated),
       });
-      remoteSaved = res.ok;
-    } catch {}
-    toast(remoteSaved ? "تم حفظ المخزون في قاعدة البيانات والمتصفح" : "تم حفظ المخزون محلياً في المتصفح");
+      if (res.status === 401 || res.status === 403) {
+        const err = await res.json().catch(() => ({}));
+        toast(err.error || "حفظ مخزون الخزينة يتطلب توثيق القيادة أو رمز وزارة الإعلام");
+        window.MediaHub?.openAuthModal?.();
+        return;
+      }
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      p2.stock = updated;
+      saveJson(STOCK_KEY, updated);
+      toast("تم حفظ المخزون الموثّق في قاعدة البيانات بنجاح ✓");
+    } catch {
+      p2.stock = updated;
+      saveJson(STOCK_KEY, updated);
+      toast("تعذّر الحفظ في الخادم — تم الحفظ محلياً فقط");
+    }
     p2.helpers.rerender();
+    window.Phase3?.refreshAdvisor?.();
   }
 
   async function runVersus(mode, a, b) {
@@ -1865,7 +1882,9 @@
     toggleWatch,
     updateWatchBadge,
     getIntel: () => p2.intel,
-    ensureIntel: () => { if (!p2.intel && !p2.intelLoading) fetchIntel(false); },
+    getIntelState: () => ({ loading: p2.intelLoading, err: p2.intelErr, hasData: Boolean(p2.intel) }),
+    retryIntel: () => fetchIntel(true),
+    ensureIntel: () => { if (!p2.intel && !p2.intelLoading && !p2.intelErr) fetchIntel(false); },
     getStock: () => p2.stock,
   };
 })();

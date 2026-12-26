@@ -76,3 +76,52 @@ export function safeEqual(a: string, b: string) {
   const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
+
+export interface LeaderSession {
+  uid: string;
+  username: string;
+  role: string;
+  roleLabel: string;
+  exp: number;
+}
+
+export const LEADER_COOKIE = "iraq_leader_token";
+
+export function signLeaderToken(claims: Omit<LeaderSession, "exp">, ttlMs = 12 * 3600 * 1000): string {
+  const payload = Buffer.from(JSON.stringify({ ...claims, exp: Date.now() + ttlMs })).toString("base64url");
+  const sig = createHmac("sha256", secret()).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+export function verifyLeaderToken(token: string | null | undefined): LeaderSession | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expected = createHmac("sha256", secret()).update(payload).digest("base64url");
+  if (!safeEqual(sig, expected)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!data || typeof data.exp !== "number" || data.exp < Date.now()) return null;
+    if (data.r === "admin") {
+      return { uid: "admin", username: "الإدارة", role: "admin", roleLabel: "وزارة الإعلام / الإدارة", exp: data.exp };
+    }
+    if (!data.uid || !data.role) return null;
+    return data as LeaderSession;
+  } catch {
+    return null;
+  }
+}
+
+export function extractLeaderToken(req: Request): string {
+  const auth = req.headers.get("authorization") || "";
+  if (/^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, "").trim();
+  const hdr = req.headers.get("x-leader-token");
+  if (hdr) return hdr.trim();
+  const cookie = req.headers.get("cookie") || "";
+  for (const part of cookie.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === LEADER_COOKIE) return decodeURIComponent(v.join("="));
+  }
+  return "";
+}
