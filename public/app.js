@@ -321,7 +321,10 @@
           <h2>لوحة شرف المتبرعين للخزينة العراقية</h2>
           <p>${state.data.stats.donorsWithAvatars} متبرع من أصل ${all.length} بصورهم الحقيقية من WarEra · الإجمالي ${fmt(total)} عملة</p>
         </div>
-        <button type="button" class="btn-secondary" id="copy-donors-discord">نسخ قائمة ديسكورد</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn-secondary" id="go-nondonors">غير المتبرعين (أسبوع/شهر)</button>
+          <button type="button" class="btn-secondary" id="copy-donors-discord">نسخ قائمة ديسكورد</button>
+        </div>
       </div>
 
       <div class="podium">
@@ -427,6 +430,9 @@
               <div class="stat-box"><span>الداميج الكلي</span><strong>${fmtShort(p.rankings?.userDamages?.value || 0)}</strong></div>
               <div class="stat-box"><span>الثروة</span><strong class="gold-text">${fmtShort(p.rankings?.userWealth?.value || 0)}</strong></div>
               <div class="stat-box"><span>البونتي</span><strong>${fmtShort(p.rankings?.userBounty?.value || 0)}</strong></div>
+            </div>
+            <div style="margin-top:8px;display:flex;justify-content:flex-end">
+              <button type="button" class="p1-btn xs gold" data-open-card="${esc(p._id)}">🖼 بطاقة PNG لديسكورد</button>
             </div>
           </article>
         `).join("")}
@@ -697,12 +703,18 @@
     if (state.tab === "overview") main.innerHTML = renderOverview();
     else if (state.tab === "donors") main.innerHTML = renderDonors();
     else if (state.tab === "players") main.innerHTML = renderPlayers();
+    else if (state.tab === "readiness" && window.Phase1) main.innerHTML = window.Phase1.renderReadiness();
+    else if (state.tab === "radar" && window.Phase1) main.innerHTML = window.Phase1.renderRadar();
+    else if (state.tab === "newcomers" && window.Phase1) main.innerHTML = window.Phase1.renderNewcomers();
     else if (state.tab === "gov") main.innerHTML = renderGov();
     else if (state.tab === "alliance") main.innerHTML = renderAlliance();
     else if (state.tab === "regions") main.innerHTML = renderRegions();
     else if (state.tab === "api") main.innerHTML = renderApi();
 
     bindDynamicEvents();
+    if (window.Phase1 && ["readiness", "radar", "newcomers"].includes(state.tab)) {
+      window.Phase1.bindEvents(main);
+    }
   }
 
   function bindDynamicEvents() {
@@ -711,6 +723,33 @@
         state.tab = el.dataset.go;
         render();
         window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+
+    const goNd = document.getElementById("go-nondonors");
+    if (goNd && window.Phase1) {
+      goNd.addEventListener("click", () => {
+        window.Phase1.openNonDonors();
+        state.tab = "newcomers";
+        render();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+
+    document.querySelectorAll("[data-open-card]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = state.data?.players?.find((x) => x._id === btn.dataset.openCard);
+        if (p && window.Phase1) {
+          window.Phase1.openCardModal({
+            ...p,
+            weeklyDmg: p.rankings?.weeklyUserDamages?.value ?? 0,
+            totalDmg: p.stats?.damagesCount ?? p.rankings?.userDamages?.value ?? 0,
+            wealth: p.rankings?.userWealth?.value ?? 0,
+            bountyValue: p.rankings?.userBounty?.value ?? 0,
+            casesOpened: p.rankings?.userCasesOpened?.value ?? 0,
+            muId: p.mu || null,
+          });
+        }
       });
     });
 
@@ -849,6 +888,16 @@
 
     if (!state.userProfile && !localStorage.getItem("iraq_welcome_seen")) {
       setTimeout(openModal, 450);
+    }
+
+    if (window.Phase1) {
+      window.Phase1.configure({
+        showToast,
+        avatarHtml,
+        cname,
+        getProfile: () => state.userProfile,
+        rerender: render,
+      });
     }
 
     loadData(false);

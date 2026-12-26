@@ -13,7 +13,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=2" />
+    <link rel="stylesheet" href="/phase1.css?v=1" />
   </head>
   <body>
     <!-- Welcome Modal (inspired by attached screenshot, rebranded to Iraq & 7ayawi) -->
@@ -78,6 +79,9 @@
           <button class="nav-tab active" data-tab="overview" type="button">الرئيسية</button>
           <button class="nav-tab" data-tab="donors" type="button">المتبرعون <span class="tab-count" id="count-donors">40</span></button>
           <button class="nav-tab" data-tab="players" type="button">اللاعبون <span class="tab-count" id="count-players">0</span></button>
+          <button class="nav-tab" data-tab="readiness" type="button">الجاهزية والوحدات</button>
+          <button class="nav-tab" data-tab="radar" type="button">رادار اللوت</button>
+          <button class="nav-tab" data-tab="newcomers" type="button">مدقق الجدد</button>
           <button class="nav-tab" data-tab="gov" type="button">القيادة والأحزاب</button>
           <button class="nav-tab" data-tab="alliance" type="button">التحالف والحلفاء</button>
           <button class="nav-tab" data-tab="regions" type="button">المناطق والمعارك</button>
@@ -120,6 +124,7 @@
     </footer>
 
     <div id="toast" class="toast hidden" role="status"></div>
-    <script src="/app.js" defer></script>
+    <script src="/phase1.js?v=1" defer></script>
+    <script src="/app.js?v=2" defer></script>
   </body>
 </html>
