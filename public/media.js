@@ -23,6 +23,7 @@
     authMode: "apikey", // apikey | code
     busy: false,
     err: "",
+    dbOffline: false,
   };
 
   function toast(msg) {
@@ -65,6 +66,7 @@
       if (!res.ok) return;
       const data = await res.json();
       state.announcements = Array.isArray(data.announcements) ? data.announcements : [];
+      state.dbOffline = Boolean(data.dbOffline);
       renderBanner();
       updateHeaderBtn();
       if (state.modalOpen) renderModal();
@@ -164,6 +166,7 @@
         </div>
         <form id="media-post-form" class="media-auth-box">
           <div style="font-weight:800;font-size:0.92rem">📢 نشر إعلان طارئ جديد (يظهر فوراً لكل زوار الموقع)</div>
+          ${state.dbOffline ? `<div class="p2-note" style="margin:0;border-color:rgba(245,158,11,0.5);color:#fbbf24">⚠️ قاعدة البيانات غير متصلة حالياً (تحقق من متغير <code>DATABASE_URL</code> على Vercel) — قد يتعذّر حفظ الإعلان حتى يتم ربط قاعدة البيانات.</div>` : ""}
           <div class="p2-field"><label>العنوان</label><input class="p2-input" id="media-title" maxlength="120" placeholder="مثال: نداء قتال عاجل — جبهة بغداد" required /></div>
           <div class="p2-field"><label>نص الإعلان</label><textarea class="media-textarea" id="media-body" maxlength="1800" placeholder="اكتب التوجيه أو الخبر العاجل..." required></textarea></div>
           <div class="media-row-2">
@@ -237,7 +240,11 @@
     overlay.querySelectorAll("[data-media-del]").forEach((b) => b.addEventListener("click", async () => {
       try {
         const res = await fetch(`/api/announcements?id=${encodeURIComponent(b.dataset.mediaDel)}`, { method: "DELETE", headers: authHeaders(), credentials: "same-origin" });
-        if (!res.ok) throw new Error();
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          toast(err.error || "تعذّر حذف الإعلان.");
+          return;
+        }
         toast("تم حذف الإعلان.");
         await loadAnnouncements();
       } catch { toast("تعذّر حذف الإعلان."); }

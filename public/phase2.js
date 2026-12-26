@@ -582,10 +582,16 @@
           </div>`;
       }).join("");
 
+      const vsFallback = (name) => {
+        const ch = esc((String(name || "?").trim()[0] || "?").toUpperCase());
+        return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#14533b"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#f0c65f" font-family="sans-serif" font-size="34" font-weight="800">${ch}</text></svg>`);
+      };
       const imgTag = (side) =>
         mode === "country"
           ? `<img class="p2-vs-flag" src="${esc(side.flagUrl)}" alt="${esc(side.name)}" />`
-          : (side.avatarUrl ? `<img class="p2-vs-avatar" src="${esc(proxyImg(side.avatarUrl))}" alt="${esc(side.name)}" />` : `<div class="p2-vs-avatar" style="display:flex;align-items:center;justify-content:center;font-weight:900;font-size:1.4rem;color:var(--gold-bright)">${esc((side.name || "?")[0])}</div>`);
+          : (side.avatarUrl
+              ? `<img class="p2-vs-avatar" src="${esc(proxyImg(side.avatarUrl))}" alt="${esc(side.name)}" onerror="this.onerror=null;this.src='${vsFallback(side.name)}'" />`
+              : `<div class="p2-vs-avatar" style="display:flex;align-items:center;justify-content:center;font-weight:900;font-size:1.4rem;color:var(--gold-bright)">${esc((side.name || "?")[0])}</div>`);
 
       const subHtml = (side) => side.subtitle ? `<div style="font-size:0.74rem;color:var(--text-muted)">${esc(side.subtitle)}</div>` : "";
 

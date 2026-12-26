@@ -148,12 +148,13 @@ export async function POST(req: NextRequest) {
   });
 }
 
-export async function DELETE() {
+export async function DELETE(req: NextRequest) {
+  const secureFlag = req.nextUrl.protocol === "https:" || process.env.NODE_ENV === "production" ? "; Secure" : "";
   return new Response(JSON.stringify({ authenticated: false }), {
     status: 200,
     headers: {
       "Content-Type": "application/json",
-      "Set-Cookie": `${LEADER_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+      "Set-Cookie": `${LEADER_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
     },
   });
 }

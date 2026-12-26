@@ -71,8 +71,11 @@
 
   function avatarImg(person, size = "avatar-sm") {
     if (p1.helpers.avatarHtml) return p1.helpers.avatarHtml(person, size, true);
-    const src = person?.avatarUrl ? proxyImg(person.avatarUrl) : "";
-    return src ? `<img class="avatar ${size}" src="${src}" alt="${esc(person.username)}" loading="lazy" />` : "";
+    const name = person?.username || "IQ";
+    const ch = esc((String(name).trim()[0] || "I").toUpperCase());
+    const fb = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><rect width="80" height="80" fill="#14533b"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#f0c65f" font-family="sans-serif" font-size="34" font-weight="800">${ch}</text></svg>`);
+    const src = person?.avatarUrl ? proxyImg(person.avatarUrl) : fb;
+    return `<img class="avatar ${size}" src="${src}" alt="${esc(name)}" loading="lazy" onerror="this.onerror=null;this.src='${fb}'" />`;
   }
 
   function tierBadge(tier, code) {
@@ -184,12 +187,31 @@
         <div class="p1-kpi"><span class="p1-kpi-label">بدون وحدة (MU)</span><span class="p1-kpi-val">${fmt(r.noMu)}</span><span class="p1-kpi-sub">متوسط الهجوم: ${fmt(r.avgAttack)}</span></div>
       </div>`;
 
+    const formatLeft = (iso) => {
+      if (!iso) return "";
+      const hrs = (new Date(iso).getTime() - Date.now()) / 36e5;
+      if (hrs <= 0) return "الآن";
+      if (hrs < 1) return `${Math.max(1, Math.round(hrs * 60))}د`;
+      return `${hrs.toFixed(1)}س`;
+    };
+
+    const buckets24 = Array.isArray(r.debuffBuckets24) && r.debuffBuckets24.length === 24
+      ? r.debuffBuckets24
+      : (Array.isArray(r.debuffBuckets) ? r.debuffBuckets : []);
+    const maxB24 = Math.max(1, ...buckets24);
+    const tlPlayers = Array.isArray(p1.readiness.debuffTimeline) ? p1.readiness.debuffTimeline : [];
+    const expBuffs = Array.isArray(p1.readiness.buffExpiringSoon) ? p1.readiness.buffExpiringSoon : [];
+    const goals = Array.isArray(p1.readiness.dailyGoals) ? p1.readiness.dailyGoals : [];
+    const departed = Array.isArray(p1.readiness.departedPlayers) ? p1.readiness.departedPlayers : [];
+    const unrecTop = Array.isArray(p1.readiness.unrecruitedTop) ? p1.readiness.unrecruitedTop : [];
+    const arrivals = Array.isArray(p1.readiness.recentArrivals) ? p1.readiness.recentArrivals : [];
+
     const barHtml = `
       <div class="panel" style="margin-bottom:14px">
         <div class="p1-toolbar" style="margin-bottom:6px">
           <div>
             <h2 style="font-size:1.05rem;margin:0">📊 توزيع جاهزية الحبوب والهجوم — العراق</h2>
-            <p class="muted" style="font-size:0.78rem;margin:2px 0 0">بيانات حية لـ ${fmt(r.sampledPlayers)} لاعب عراقي (${r.activeNow} نشط الآن · فُحص عتاد أعلى ${r.eqSampledCount} لاعب)</p>
+            <p class="muted" style="font-size:0.78rem;margin:2px 0 0">بيانات حية لـ ${fmt(r.sampledPlayers)} لاعب عراقي (${r.activeNow} نشط الآن · عمل خلال 24س: ${fmt(r.worked24h ?? 0)} · فُحص عتاد أعلى ${r.eqSampledCount} لاعب)</p>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button class="p1-btn gold" data-p1-copy="readiness">📋 نسخ تقرير القيادة لديسكورد</button>
@@ -209,24 +231,127 @@
         </div>
         ${r.hasDebuffTimestamps ? `
           <div style="margin-top:12px">
-            <div style="font-size:0.8rem;color:var(--text-muted);font-weight:700">توزيع انتهاء الديبف خلال 6 ساعات قادمة:</div>
-            <div class="p1-debuff-bars">
-              ${r.debuffBuckets.map((val, idx) => {
-                const maxB = Math.max(1, ...r.debuffBuckets);
-                const h = Math.round((val / maxB) * 52);
-                return `<div class="p1-debuff-col"><span class="mono" style="font-size:0.72rem">${val}</span><div class="p1-debuff-fill" style="height:${val ? Math.max(8, h) : 3}px;opacity:${val ? 1 : 0.25}"></div><span style="font-size:0.7rem;color:var(--text-muted)">+${idx + 1}س</span></div>`;
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <div style="font-size:0.82rem;color:var(--text-muted);font-weight:800">⏱️ توزيع العائدين من الديبف بالساعة (خلال ${buckets24.length} ساعة قادمة):</div>
+              ${r.peakDebuffHour ? `<span class="p1-badge gold">ذروة العودة: بعد +${r.peakDebuffHour.hourOffset}س (${r.peakDebuffHour.count} لاعب)</span>` : ""}
+            </div>
+            <div class="p1-debuff-bars-24">
+              ${buckets24.map((val, idx) => {
+                const h = Math.round((val / maxB24) * 56);
+                const isPeak = r.peakDebuffHour && r.peakDebuffHour.hourOffset === idx + 1;
+                return `<div class="p1-debuff-col" title="بعد +${idx + 1} ساعة: ${val} لاعب"><span class="mono" style="font-size:0.66rem;color:${val ? "var(--text)" : "var(--text-muted)"}">${val || ""}</span><div class="p1-debuff-fill ${isPeak ? "peak" : ""}" style="height:${val ? Math.max(8, h) : 3}px;opacity:${val ? 1 : 0.2}"></div><span style="font-size:0.64rem;color:var(--text-muted)">+${idx + 1}س</span></div>`;
               }).join("")}
             </div>
-          </div>` : `<div class="p1-note" style="margin-top:10px;margin-bottom:0">ملاحظة شفافية: واجهة WarEra العامة لا تُظهر وقت انتهاء الديبف بالساعة لكل لاعب (` + "`debuffEndAt`" + `)، لكن يتم عرض نسبة الديبف والـ Buff الفعلية لحظياً من ` + "`skills.attack`" + `.</div>`}
+            ${tlPlayers.length ? `
+              <div class="p1-soon-list">
+                <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;padding:3px 0">أقرب العائدين:</span>
+                ${tlPlayers.slice(0, 8).map((d) => `<span class="p1-soon-pill"><strong>${esc(d.username)}</strong> <span class="mono gold-text">${d.hoursLeft}س</span></span>`).join("")}
+              </div>` : ""}
+          </div>` : `<div class="p1-note" style="margin-top:10px;margin-bottom:0">لا يوجد لاعبون في هذه العينة لديهم ديبف ينتهي خلال 24 ساعة حالياً.</div>`}
+        ${expBuffs.length ? `
+          <div class="p1-soon-list" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+            <span style="font-size:0.74rem;color:#fbbf24;font-weight:700;padding:3px 0">⚡ حبوب تنتهي خلال ساعتين:</span>
+            ${expBuffs.slice(0, 8).map((b) => `<span class="p1-soon-pill" style="border-color:rgba(245,158,11,0.4)"><strong>${esc(b.username)}</strong> <span class="mono" style="color:#fbbf24">${b.hoursLeft}س</span></span>`).join("")}
+          </div>` : ""}
       </div>`;
 
+    const goalsHtml = goals.length ? `
+      <div class="panel" style="margin-bottom:14px">
+        <div class="p1-toolbar" style="margin-bottom:4px">
+          <div>
+            <h2 style="font-size:1rem;margin:0">🎯 أهداف اليوم التشغيلية — قيادة العراق</h2>
+            <p class="muted" style="font-size:0.76rem;margin:2px 0 0">مقارنة الأداء الحي مع الأهداف اليومية لتنسيق الوزارات والوحدات</p>
+          </div>
+          <button class="p1-btn" data-p1-copy="goals">📋 نسخ أهداف اليوم لديسكورد</button>
+        </div>
+        <div class="p1-goals-grid">
+          ${goals.map((g) => {
+            const color = g.pct >= 90 ? "#22c55e" : g.pct >= 65 ? "#f59e0b" : "#ef4444";
+            return `
+              <div class="p1-goal-card">
+                <div class="p1-goal-head">
+                  <span>${esc(g.icon)} ${esc(g.label)}</span>
+                  <span class="mono" style="color:${color}">${g.pct}%</span>
+                </div>
+                <div class="p1-goal-bar"><i style="width:${g.pct}%;background:${color}"></i></div>
+                <div style="display:flex;justify-content:space-between;font-size:0.73rem;color:var(--text-muted)">
+                  <span class="mono">${fmt(g.current)} / ${fmt(g.target)}</span>
+                  <span>${esc(g.hint)}</span>
+                </div>
+              </div>`;
+          }).join("")}
+        </div>
+      </div>` : "";
+
+    const alertCount = departed.length + unrecTop.length;
     const subtabs = `
       <div class="p1-toolbar">
         <div class="p1-subtabs">
           <button class="p1-subtab ${p1.readinessSub === "players" ? "active" : ""}" data-p1-rsub="players">جاهزية اللاعبين (${fmt(p1.readiness.players.length)})</button>
           <button class="p1-subtab ${p1.readinessSub === "mus" ? "active" : ""}" data-p1-rsub="mus">مراقب الوحدات العراقية (${fmt(p1.readiness.mus.length)})</button>
+          <button class="p1-subtab ${p1.readinessSub === "alerts" ? "active" : ""}" data-p1-rsub="alerts">🚨 غير المجندين والمغادرون (${fmt(alertCount)})</button>
         </div>
       </div>`;
+
+    if (p1.readinessSub === "alerts") {
+      const departedHtml = departed.length
+        ? `<div class="p1-table-wrap"><table class="p1-table">
+            <thead><tr><th>اللاعب</th><th>الدولة الجديدة</th><th>المستوى</th><th>دامج الأسبوع</th><th>التغيير</th></tr></thead>
+            <tbody>
+              ${departed.map((d) => `<tr>
+                <td><div style="display:flex;align-items:center;gap:7px">${avatarImg(d, "avatar-xs")}<strong>${esc(d.username)}</strong></div></td>
+                <td>${d.newCountryCode ? `<img class="p1-alert-flag" src="${flagUrl(d.newCountryCode)}" alt="" /> ` : ""}<span class="crimson-text" style="font-weight:700">${esc(d.newCountryName)}</span></td>
+                <td class="mono">${d.level}</td>
+                <td class="mono gold-text">${fmtShort(d.weeklyDmg)}</td>
+                <td style="font-size:0.74rem;color:var(--text-muted)">${timeAgo(d.changedAt)}</td>
+              </tr>`).join("")}
+            </tbody>
+          </table></div>`
+        : `<p class="muted" style="font-size:0.84rem;margin:8px 0">لا توجد حالات مغادرة أو تغيير جنسية مرصودة بين لاعبي العراق في العينة الحالية ✅</p>`;
+
+      const unrecHtml = unrecTop.length
+        ? `<div class="p1-table-wrap"><table class="p1-table">
+            <thead><tr><th>اللاعب</th><th>المستوى</th><th>دامج الأسبوع</th><th>الحالة</th><th>إجراء</th></tr></thead>
+            <tbody>
+              ${unrecTop.slice(0, 20).map((u) => `<tr>
+                <td><div style="display:flex;align-items:center;gap:7px">${avatarImg(u, "avatar-xs")}<strong>${esc(u.username)}</strong></div></td>
+                <td class="mono">${u.level}</td>
+                <td class="mono gold-text">${fmtShort(u.weeklyDmg)}</td>
+                <td>${pillBadge(u)}</td>
+                <td><button class="p1-btn xs" data-p1-card-id="${esc(u._id)}" data-p1-card-src="readiness">PNG</button></td>
+              </tr>`).join("")}
+            </tbody>
+          </table></div>`
+        : `<p class="muted" style="font-size:0.84rem;margin:8px 0">جميع اللاعبين في العينة منضمّون لوحدات عسكرية (MU) ✅</p>`;
+
+      const arrivalsHtml = arrivals.length
+        ? `<div class="p1-soon-list">${arrivals.slice(0, 15).map((a) => `<span class="p1-soon-pill"><strong>${esc(a.username)}</strong> <span class="muted">Lvl ${a.level} · ${timeAgo(a.lastCitizenshipChangeAt)}</span></span>`).join("")}</div>`
+        : `<p class="muted" style="font-size:0.8rem;margin:4px 0">لا توجد تغييرات جنسية حديثة داخل العراق خلال آخر 7 أيام.</p>`;
+
+      return kpis + goalsHtml + barHtml + subtabs + `
+        <div class="p1-alert-grid">
+          <div class="panel">
+            <div class="p1-toolbar" style="margin-bottom:6px">
+              <h3 style="margin:0;font-size:0.95rem">🚩 المغادرون / تغيير الجنسية (${departed.length})</h3>
+              ${departed.length ? `<button class="p1-btn xs" data-p1-copy="alerts">📋 نسخ تقرير</button>` : ""}
+            </div>
+            <p class="muted" style="font-size:0.74rem;margin:0 0 8px">مقارنة مباشرة بين قائمة العراق المرجعية وجنسية اللاعب الحية حالياً في WarEra.</p>
+            ${departedHtml}
+          </div>
+          <div class="panel">
+            <div class="p1-toolbar" style="margin-bottom:6px">
+              <h3 style="margin:0;font-size:0.95rem">🪖 غير المجندين — بدون MU (${unrecTop.length})</h3>
+              <button class="p1-btn xs" data-p1-copy="alerts">📋 نسخ القائمة</button>
+            </div>
+            <p class="muted" style="font-size:0.74rem;margin:0 0 8px">مرتّبون حسب أعلى دامج أسبوعي لأولوية التجنيد السريع.</p>
+            ${unrecHtml}
+          </div>
+        </div>
+        <div class="panel" style="margin-top:12px">
+          <h3 style="margin:0 0 6px;font-size:0.92rem">🛂 تغيّر جنسية خلال آخر 7 أيام داخل العراق (${arrivals.length})</h3>
+          ${arrivalsHtml}
+        </div>`;
+    }
 
     if (p1.readinessSub === "mus") {
       const musHtml = p1.readiness.mus.map((mu) => {
@@ -271,7 +396,7 @@
               </div>` : ""}
           </div>`;
       }).join("");
-      return kpis + barHtml + subtabs + `<div class="p1-mu-grid">${musHtml || `<div class="panel">لا توجد وحدات متاحة حالياً.</div>`}</div>`;
+      return kpis + goalsHtml + barHtml + subtabs + `<div class="p1-mu-grid">${musHtml || `<div class="panel">لا توجد وحدات متاحة حالياً.</div>`}</div>`;
     }
 
     // Players list with filters
@@ -297,7 +422,7 @@
       ["noMu", `بدون وحدة (${r.noMu})`],
     ];
 
-    return kpis + barHtml + subtabs + `
+    return kpis + goalsHtml + barHtml + subtabs + `
       <div class="p1-chip-row">
         ${filters.map(([k, lbl]) => `<button class="p1-chip ${p1.readinessFilter === k ? "active" : ""}" data-p1-rfilter="${k}">${lbl}</button>`).join("")}
       </div>
@@ -308,17 +433,20 @@
         <table class="p1-table">
           <thead><tr><th>اللاعب</th><th>الوحدة</th><th>الحالة</th><th>الصحة</th><th>الأكل</th><th>الهجوم</th><th>الثروة</th><th>دامج الأسبوع</th><th>بطاقة</th></tr></thead>
           <tbody>
-            ${list.slice(0, 120).map((p) => `<tr>
+            ${list.slice(0, 120).map((p) => {
+              const cd = p.pillStatus === "debuffed" && p.debuffEndAt ? `ينتهي بعد ${formatLeft(p.debuffEndAt)}` : p.pillStatus === "buffed" && p.buffEndAt ? `متبقي ${formatLeft(p.buffEndAt)}` : "";
+              return `<tr>
               <td><div style="display:flex;align-items:center;gap:8px">${avatarImg(p, "avatar-xs")}<div><strong>${esc(p.username)}</strong><div style="font-size:0.72rem;color:var(--text-muted)">Lvl ${p.level} · ${timeAgo(p.lastConnectionAt)}</div></div></div></td>
               <td>${p.muName ? esc(p.muName) : `<span class="p1-badge medium">بدون MU</span>`}</td>
-              <td>${pillBadge(p)}</td>
+              <td>${pillBadge(p)}${cd ? `<div class="mono" style="font-size:0.68rem;color:var(--text-muted);margin-top:2px">${esc(cd)}</div>` : ""}</td>
               <td><span class="p1-mini-bar"><i style="width:${Math.min(100, p.hpPct)}%;background:${p.hpPct >= 50 ? "#22c55e" : "#ef4444"}"></i></span> <span class="mono">${p.hpPct}%</span></td>
               <td class="mono">${p.hgCur}/${p.hgMax}</td>
               <td class="mono">${fmt(p.attackTotal)}${p.ammoPct > 0 ? ` <span style="color:var(--gold-bright);font-size:0.72rem">+${p.ammoPct}%</span>` : ""}</td>
               <td class="mono ${p.lowWealth ? "crimson-text" : ""}">${fmtShort(p.wealth)}</td>
               <td class="mono gold-text">${fmtShort(p.weeklyDmg)}</td>
               <td><button class="p1-btn xs" data-p1-card-id="${esc(p._id)}" data-p1-card-src="readiness">🖼 PNG</button></td>
-            </tr>`).join("")}
+            </tr>`;
+            }).join("")}
           </tbody>
         </table>
       </div>`;
@@ -899,17 +1027,37 @@
   function handleCopy(kind) {
     if (kind === "readiness" && p1.readiness) {
       const r = p1.readiness.readiness;
+      const peakLine = r.peakDebuffHour ? `• ⏱️ ذروة عودة الديبف: بعد **+${r.peakDebuffHour.hourOffset}س** (**${r.peakDebuffHour.count}** لاعب)` : null;
+      const depCount = (p1.readiness.departedPlayers || []).length;
       const txt = [
         `📊 **تقرير جاهزية الحبوب والهجوم — العراق**`,
-        `• العينة المفحوصة: **${r.sampledPlayers}** لاعب (${r.activeNow} نشط)`,
+        `• العينة المفحوصة: **${r.sampledPlayers}** لاعب (${r.activeNow} نشط · عمل 24س: ${r.worked24h ?? 0})`,
         `• 💊 مفعّل Buff: **${r.buffed}** (${r.buffedPct}%)`,
         `• ⏳ بدون حبة: **${r.noPill}**`,
         `• ⚠ إرهاق Debuff: **${r.debuffed}**`,
+        peakLine,
         `• ⚡ جاهزون للضرب (HP≥50% + أكل): **${r.readyToFight}** (${r.readyPct}%)`,
-        `• 💸 ثروة < 2K: **${r.lowWealth}** (${r.lowWealthPct}%) | بدون وحدة: **${r.noMu}**`,
+        `• 💸 ثروة < 2K: **${r.lowWealth}** (${r.lowWealthPct}%) | بدون وحدة: **${r.noMu}**${depCount ? ` | مغادرون: **${depCount}**` : ""}`,
         `🔗 موقع العراق (7ayawi)`,
-      ].join("\n");
+      ].filter(Boolean).join("\n");
       copyText(txt);
+    } else if (kind === "goals" && p1.readiness) {
+      const goals = p1.readiness.dailyGoals || [];
+      const lines = goals.map((g) => `• ${g.icon} **${g.label}**: ${g.current}/${g.target} (**${g.pct}%**) — ${g.hint}`);
+      copyText(`🎯 **أهداف اليوم التشغيلية — قيادة العراق (7ayawi)**\n${lines.join("\n")}`);
+    } else if (kind === "alerts" && p1.readiness) {
+      const dep = p1.readiness.departedPlayers || [];
+      const unrec = (p1.readiness.unrecruitedTop || []).slice(0, 15);
+      const parts = [`🚨 **تقرير غير المجندين والمغادرين — العراق (7ayawi)**`];
+      if (dep.length) {
+        parts.push(`**🚩 مغادرون / تغيير جنسية (${dep.length}):**`);
+        dep.slice(0, 12).forEach((d) => parts.push(`• **${d.username}** → ${d.newCountryName} (Lvl ${d.level} · دامج الأسبوع: ${fmtShort(d.weeklyDmg)})`));
+      }
+      if (unrec.length) {
+        parts.push(`**🪖 غير مجندين — أولوية التجنيد (${(p1.readiness.unrecruitedTop || []).length}):**`);
+        unrec.forEach((u, i) => parts.push(`${i + 1}. **${u.username}** (Lvl ${u.level} · دامج الأسبوع: ${fmtShort(u.weeklyDmg)})`));
+      }
+      copyText(parts.join("\n"));
     } else if (kind === "radar" && p1.radar) {
       const strike = calcRadarStrikeCost();
       const top = p1.radar.battles

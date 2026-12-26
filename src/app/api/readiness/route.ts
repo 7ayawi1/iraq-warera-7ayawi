@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
-const CACHE_KEY = "iraq:phase1:readiness:v2";
+const CACHE_KEY = "iraq:phase1:readiness:v3";
 const CACHE_TTL_MS = 4 * 60 * 1000;
 
 type AnyObj = Record<string, any>;
@@ -55,20 +55,32 @@ function normalizePlayer(u: AnyObj, eq?: AnyObj | null) {
   const debuffsPct = Number(atk.debuffsPercent ?? 0);
   const ammoPct = Number(atk.ammoPercent ?? 0);
 
-  const buffCodes: string[] = Array.isArray(u?.buffs)
-    ? u.buffs.map((b: AnyObj | string) => (typeof b === "string" ? b : b?.code || "")).filter(Boolean)
-    : [];
-  const debuffCodes: string[] = Array.isArray(u?.debuffs)
-    ? u.debuffs.map((b: AnyObj | string) => (typeof b === "string" ? b : b?.code || "")).filter(Boolean)
-    : [];
+  // WarEra returns u.buffs as an object: { buffCodes, buffEndAt, debuffCodes, debuffEndAt }
+  const buffsObj = u?.buffs && !Array.isArray(u.buffs) && typeof u.buffs === "object" ? u.buffs : null;
+  const buffCodes: string[] = Array.isArray(buffsObj?.buffCodes)
+    ? buffsObj.buffCodes.filter(Boolean).map(String)
+    : Array.isArray(u?.buffs)
+      ? u.buffs.map((b: AnyObj | string) => (typeof b === "string" ? b : b?.code || "")).filter(Boolean)
+      : [];
+  const debuffCodes: string[] = Array.isArray(buffsObj?.debuffCodes)
+    ? buffsObj.debuffCodes.filter(Boolean).map(String)
+    : Array.isArray(u?.debuffs)
+      ? u.debuffs.map((b: AnyObj | string) => (typeof b === "string" ? b : b?.code || "")).filter(Boolean)
+      : [];
 
-  let debuffEndAt: string | null = u?.debuffEndAt || null;
+  let debuffEndAt: string | null = buffsObj?.debuffEndAt || u?.debuffEndAt || null;
   if (!debuffEndAt && Array.isArray(u?.debuffs) && u.debuffs[0]?.endAt) debuffEndAt = u.debuffs[0].endAt;
-  let buffEndAt: string | null = u?.buffEndAt || null;
+  let buffEndAt: string | null = buffsObj?.buffEndAt || u?.buffEndAt || null;
   if (!buffEndAt && Array.isArray(u?.buffs) && u.buffs[0]?.endAt) buffEndAt = u.buffs[0].endAt;
 
   const lastConn = u?.dates?.lastConnectionAt || u?.lastSeen || null;
+  const lastWorkAt = u?.dates?.lastWorkAt || null;
+  const lastDailyCalendarAt = u?.dates?.lastDailyCalendarClaimedAt || null;
+  const lastCitizenshipChangeAt = u?.dates?.lastCitizenshipChangeAt || u?.dates?.citizenSince || null;
   const hoursSinceSeen = lastConn ? (Date.now() - new Date(lastConn).getTime()) / 36e5 : null;
+  const workedLast24h = lastWorkAt ? (Date.now() - new Date(lastWorkAt).getTime()) < 24 * 36e5 : false;
+  const claimedDaily24h = lastDailyCalendarAt ? (Date.now() - new Date(lastDailyCalendarAt).getTime()) < 24 * 36e5 : false;
+  const changedCitizenship7d = lastCitizenshipChangeAt ? (Date.now() - new Date(lastCitizenshipChangeAt).getTime()) < 7 * 24 * 36e5 : false;
   const wealth = Number(u?.rankings?.userWealth?.value ?? 0);
   const weeklyDmg = Number(u?.rankings?.weeklyUserDamages?.value ?? 0);
   const totalDmg = Number(u?.stats?.damagesCount ?? u?.rankings?.userDamages?.value ?? 0);
@@ -88,6 +100,12 @@ function normalizePlayer(u: AnyObj, eq?: AnyObj | null) {
     militaryRank: Number(u?.militaryRank ?? 0),
     muId: u.mu || null,
     lastConnectionAt: lastConn,
+    lastWorkAt,
+    lastDailyCalendarAt,
+    lastCitizenshipChangeAt,
+    workedLast24h,
+    claimedDaily24h,
+    changedCitizenship7d,
     hoursSinceSeen: hoursSinceSeen !== null ? Math.round(hoursSinceSeen * 10) / 10 : null,
     buffsPct,
     debuffsPct,
@@ -206,7 +224,34 @@ export async function GET(req: NextRequest) {
       return u;
     });
 
+    const localIdSet = new Set(localIds);
     const iraqUsers = userObjs.filter((u): u is AnyObj => !!u && u.country === IRAQ_ID);
+    const departedRaw = userObjs.filter((u): u is AnyObj => !!u && localIdSet.has(u._id) && Boolean(u.country) && u.country !== IRAQ_ID);
+
+    let countryMap = cacheGet<Map<string, AnyObj>>("meta:countries:map");
+    if (!countryMap && departedRaw.length > 0) {
+      const cList = await trpcGet("country.getAllCountries", undefined, headers);
+      if (Array.isArray(cList)) {
+        countryMap = new Map(cList.map((c: AnyObj) => [c._id, c]));
+        cacheSet("meta:countries:map", countryMap, 30 * 60 * 1000);
+      }
+    }
+    const departedPlayers = departedRaw.map((u) => {
+      const dest = countryMap?.get(u.country);
+      return {
+        _id: u._id,
+        username: u.username || "—",
+        avatarUrl: u.avatarUrl || null,
+        isActive: !!u.isActive,
+        level: Number(u?.leveling?.level ?? u?.level ?? 0),
+        weeklyDmg: Number(u?.rankings?.weeklyUserDamages?.value ?? 0),
+        totalDmg: Number(u?.stats?.damagesCount ?? u?.rankings?.userDamages?.value ?? 0),
+        newCountryId: u.country,
+        newCountryCode: dest?.code || "",
+        newCountryName: dest?.name || "دولة أخرى",
+        changedAt: u?.dates?.lastCitizenshipChangeAt || u?.dates?.citizenSince || null,
+      };
+    }).sort((a, b) => b.weeklyDmg - a.weeklyDmg);
 
     const missingMuIds = new Set<string>();
     for (const u of iraqUsers) {
@@ -267,21 +312,113 @@ export async function GET(req: NextRequest) {
     const avgAttack = total ? Math.round(players.reduce((s, p) => s + p.attackTotal, 0) / total) : 0;
     const avgHpPct = total ? Math.round(players.reduce((s, p) => s + p.hpPct, 0) / total) : 0;
 
-    const debuffBuckets = [0, 0, 0, 0, 0, 0];
+    const nowMs = Date.now();
+    const debuffBuckets = Array.from({ length: 12 }, () => 0);
+    const debuffBuckets24 = Array.from({ length: 24 }, () => 0);
+    const debuffTimelinePlayers: Array<{ _id: string; username: string; avatarUrl: string | null; isActive: boolean; debuffEndAt: string; hoursLeft: number; debuffsPct: number; weeklyDmg: number; muName: string | null }> = [];
+    const buffExpiringSoon: Array<{ _id: string; username: string; avatarUrl: string | null; isActive: boolean; buffEndAt: string; hoursLeft: number; buffsPct: number }> = [];
     let hasDebuffTimestamps = false;
     for (const p of players) {
       if (p.debuffEndAt) {
-        const hrs = (new Date(p.debuffEndAt).getTime() - Date.now()) / 36e5;
-        if (hrs >= 0 && hrs < 6) {
-          debuffBuckets[Math.floor(hrs)]++;
+        const hrs = (new Date(p.debuffEndAt).getTime() - nowMs) / 36e5;
+        if (hrs >= 0 && hrs < 24) {
           hasDebuffTimestamps = true;
+          const idx = Math.floor(hrs);
+          debuffBuckets24[idx]++;
+          if (idx < 12) debuffBuckets[idx]++;
+          debuffTimelinePlayers.push({
+            _id: p._id,
+            username: p.username,
+            avatarUrl: p.avatarUrl,
+            isActive: p.isActive,
+            debuffEndAt: p.debuffEndAt,
+            hoursLeft: Math.round(hrs * 10) / 10,
+            debuffsPct: p.debuffsPct,
+            weeklyDmg: p.weeklyDmg,
+            muName: (p as AnyObj).muName || null,
+          });
+        }
+      }
+      if (p.pillStatus === "buffed" && p.buffEndAt) {
+        const hrs = (new Date(p.buffEndAt).getTime() - nowMs) / 36e5;
+        if (hrs >= 0 && hrs <= 2) {
+          buffExpiringSoon.push({
+            _id: p._id,
+            username: p.username,
+            avatarUrl: p.avatarUrl,
+            isActive: p.isActive,
+            buffEndAt: p.buffEndAt,
+            hoursLeft: Math.round(hrs * 10) / 10,
+            buffsPct: p.buffsPct,
+          });
         }
       }
     }
+    debuffTimelinePlayers.sort((a, b) => a.hoursLeft - b.hoursLeft);
+    buffExpiringSoon.sort((a, b) => a.hoursLeft - b.hoursLeft);
 
     const muNameMap = new Map<string, string>();
     for (const [id, m] of muMap.entries()) muNameMap.set(id, m.name || "وحدة عسكرية");
     for (const p of players) (p as AnyObj).muName = p.muId ? muNameMap.get(p.muId) || "وحدة غير معروفة" : null;
+    for (const d of debuffTimelinePlayers) {
+      const ref = playerById.get(d._id) as AnyObj | undefined;
+      d.muName = ref?.muName || null;
+    }
+
+    const worked24h = players.filter((p) => p.workedLast24h).length;
+    const claimedDaily24h = players.filter((p) => p.claimedDaily24h).length;
+    const recentArrivals = players.filter((p) => p.changedCitizenship7d).sort((a, b) => {
+      const ta = a.lastCitizenshipChangeAt ? new Date(a.lastCitizenshipChangeAt).getTime() : 0;
+      const tb = b.lastCitizenshipChangeAt ? new Date(b.lastCitizenshipChangeAt).getTime() : 0;
+      return tb - ta;
+    });
+    const unrecruitedTop = players.filter((p) => !p.muId).sort((a, b) => b.weeklyDmg - a.weeklyDmg);
+
+    // Peak debuff recovery hour window
+    let peakHourIdx = -1;
+    let peakHourCount = 0;
+    debuffBuckets24.forEach((cnt, idx) => {
+      if (cnt > peakHourCount) { peakHourCount = cnt; peakHourIdx = idx; }
+    });
+
+    const dailyGoals = [
+      {
+        id: "pills",
+        icon: "💊",
+        label: "تغطية الحبوب (Buff)",
+        current: buffed,
+        target: Math.ceil(total * 0.7),
+        pct: total ? Math.min(100, Math.round((buffed / Math.max(1, Math.ceil(total * 0.7))) * 100)) : 0,
+        hint: noPill > 0 ? `${noPill} لاعب جاهز لتفعيل حبة اليوم` : "تغطية ممتازة",
+      },
+      {
+        id: "ready",
+        icon: "⚔️",
+        label: "جاهزية القتال (HP≥50% + أكل)",
+        current: readyToFight,
+        target: Math.ceil(total * 0.8),
+        pct: total ? Math.min(100, Math.round((readyToFight / Math.max(1, Math.ceil(total * 0.8))) * 100)) : 0,
+        hint: lowHp > 0 ? `${lowHp} لاعب يحتاج تعبئة صحة وأكل` : "الجبهة جاهزة",
+      },
+      {
+        id: "work",
+        icon: "🏭",
+        label: "العمل اليومي (آخر 24 ساعة)",
+        current: worked24h,
+        target: Math.ceil(total * 0.85),
+        pct: total ? Math.min(100, Math.round((worked24h / Math.max(1, Math.ceil(total * 0.85))) * 100)) : 0,
+        hint: total - worked24h > 0 ? `${total - worked24h} لاعب لم يعمل اليوم` : "التزام كامل",
+      },
+      {
+        id: "recruit",
+        icon: "🪖",
+        label: "نسبة التجنيد في الوحدات (MU)",
+        current: total - noMu,
+        target: Math.ceil(total * 0.9),
+        pct: total ? Math.min(100, Math.round(((total - noMu) / Math.max(1, Math.ceil(total * 0.9))) * 100)) : 0,
+        hint: noMu > 0 ? `${noMu} لاعب بدون وحدة عسكرية` : "الجميع مجنّد",
+      },
+    ];
 
     const mus = [...muMap.values()]
       .filter((m) => (m.members?.length || 0) > 0 || m.country === IRAQ_ID)
@@ -332,6 +469,8 @@ export async function GET(req: NextRequest) {
         readyToFight,
         readyPct: total ? Math.round((readyToFight / total) * 100) : 0,
         buffedPct: total ? Math.round((buffed / total) * 100) : 0,
+        worked24h,
+        claimedDaily24h,
         lowHp,
         withAmmo,
         lowWealth,
@@ -341,8 +480,16 @@ export async function GET(req: NextRequest) {
         avgHpPct,
         hasDebuffTimestamps,
         debuffBuckets,
+        debuffBuckets24,
+        peakDebuffHour: peakHourIdx >= 0 ? { hourOffset: peakHourIdx + 1, count: peakHourCount } : null,
         eqSampledCount: eqMap.size,
       },
+      dailyGoals,
+      debuffTimeline: debuffTimelinePlayers.slice(0, 20),
+      buffExpiringSoon: buffExpiringSoon.slice(0, 12),
+      unrecruitedTop: unrecruitedTop.slice(0, 25),
+      departedPlayers,
+      recentArrivals: recentArrivals.slice(0, 25),
       mus,
       players,
     };

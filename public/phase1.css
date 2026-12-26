@@ -581,3 +581,87 @@ html.light .p1-net-strip.neg { color: #b91c1c; }
   color: var(--text-muted);
   margin-bottom: 4px;
 }
+
+/* Readiness v3: Daily Goals, 24h Debuff Timeline & Leavers/Unrecruited Alerts */
+.p1-goals-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.p1-goal-card {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.p1-goal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+.p1-goal-bar {
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+html.light .p1-goal-bar { background: rgba(15, 23, 42, 0.1); }
+.p1-goal-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.3s ease;
+}
+.p1-debuff-bars-24 {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(20px, 1fr));
+  gap: 4px;
+  overflow-x: auto;
+  padding: 8px 4px 4px;
+  align-items: end;
+}
+.p1-debuff-bars-24 .p1-debuff-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.p1-debuff-fill.peak {
+  background: linear-gradient(180deg, #f59e0b, #ef4444) !important;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.45);
+}
+.p1-soon-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.p1-soon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.74rem;
+}
+.p1-alert-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 12px;
+}
+.p1-alert-flag {
+  width: 18px;
+  height: 12px;
+  object-fit: cover;
+  border-radius: 2px;
+  vertical-align: middle;
+}
