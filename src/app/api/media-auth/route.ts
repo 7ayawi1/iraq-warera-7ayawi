@@ -86,7 +86,14 @@ export async function POST(req: NextRequest) {
     const me = meResp.data;
     if (!meResp.ok || !me?._id) {
       return Response.json(
-        { error: meResp.status === 401 ? "مفتاح WARERA_API_KEY غير صالح أو منتهي الصلاحية." : "تعذّر التحقق من مفتاح WarEra حالياً." },
+        {
+          error:
+            meResp.status === 401
+              ? "مفتاح WARERA_API_KEY غير صالح أو منتهي الصلاحية."
+              : meResp.status === 403
+                ? "WarEra لا تسمح لمفاتيح API بكشف هوية صاحبها — استخدم رمز وزارة الإعلام بدلاً من ذلك."
+                : "تعذّر التحقق من مفتاح WarEra حالياً.",
+        },
         { status: 401 },
       );
     }
