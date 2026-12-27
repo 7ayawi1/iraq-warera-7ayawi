@@ -1,16 +1,37 @@
 import { NextRequest } from "next/server";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, mapLimit, pickKey, upstreamHeaders } from "@/lib/warera";
+import { WARERA_TRPC, cacheGet, cacheSet, fetchWithTimeout, pickKey, trpcBatch, upstreamHeaders } from "@/lib/warera";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const IRAQ_ID = "683ddd2c24b5a2e114af15c3";
-const CACHE_KEY = "iraq:live:bundle:v2";
+const CACHE_KEY = "iraq:live:bundle:v3";
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 min Gateway-style TTL cache
+const MAX_PLAYERS = 5000;
+const PAGE_SIZE = 100; // upstream maximum for user.getUsersByCountry
 
 type AnyObj = Record<string, any>;
+
+/** Walks every page of user.getUsersByCountry so the roster covers all Iraqi citizens, not just the first page. */
+async function fetchAllCountryUserIds(headers: Record<string, string>): Promise<AnyObj[]> {
+  const cached = cacheGet<AnyObj[]>("iq:roster:ids");
+  if (cached) return cached;
+  const all: AnyObj[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < Math.ceil(MAX_PLAYERS / PAGE_SIZE); page++) {
+    const inp: AnyObj = { countryId: IRAQ_ID, limit: PAGE_SIZE };
+    if (cursor) inp.cursor = cursor;
+    const data = await trpcCall("user.getUsersByCountry", inp, headers);
+    const items: AnyObj[] = data?.items || [];
+    all.push(...items);
+    cursor = data?.nextCursor;
+    if (!cursor || items.length < PAGE_SIZE) break;
+  }
+  if (all.length) cacheSet("iq:roster:ids", all, 15 * 60 * 1000);
+  return all;
+}
 
 async function trpcCall(proc: string, inp: unknown, headers: Record<string, string>) {
   const url = `${WARERA_TRPC}/${proc}${inp !== undefined ? `?input=${encodeURIComponent(JSON.stringify(inp))}` : ""}`;
@@ -70,7 +91,7 @@ async function buildLiveBundle(headers: Record<string, string>) {
     trpcCall("government.getByCountryId", { countryId: IRAQ_ID }, headers),
     trpcCall("donation.getManyPaginated", { countryId: IRAQ_ID, limit: 50 }, headers),
     trpcCall("party.getManyPaginated", { countryId: IRAQ_ID, limit: 20 }, headers),
-    trpcCall("user.getUsersByCountry", { countryId: IRAQ_ID, limit: 30 }, headers),
+    fetchAllCountryUserIds(headers),
     trpcCall("battle.getBattles", { isActive: true, limit: 100 }, headers),
     trpcCall("region.getRegionsObject", undefined, headers),
   ]);
@@ -105,7 +126,7 @@ async function buildLiveBundle(headers: Record<string, string>) {
 
   const donRaw: AnyObj[] = [...(donResp?.items || [])].sort((a, b) => (b.amount || 0) - (a.amount || 0)).slice(0, 40);
   const partiesRaw: AnyObj[] = partiesResp?.items || [];
-  const usersRaw: AnyObj[] = usersResp?.items || [];
+  const usersRaw: AnyObj[] = usersResp;
 
   const uidSet = new Set<string>();
   for (const id of [gov?.president, gov?.vicePresident]) if (typeof id === "string") uidSet.add(id);
@@ -113,19 +134,25 @@ async function buildLiveBundle(headers: Record<string, string>) {
   for (const cid of gov?.congressMembers || []) if (typeof cid === "string") uidSet.add(cid);
   for (const d of donRaw) if (typeof d?.userId === "string") uidSet.add(d.userId);
   for (const p of partiesRaw) if (typeof p?.leader === "string") uidSet.add(p.leader);
-  for (const u of usersRaw.slice(0, 20)) if (typeof u?._id === "string") uidSet.add(u._id);
+  for (const u of usersRaw) if (typeof u?._id === "string") uidSet.add(u._id);
 
-  const uids = [...uidSet].filter((x) => /^[a-f0-9]{24}$/i.test(x)).slice(0, 120);
+  const uids = [...uidSet].filter((x) => /^[a-f0-9]{24}$/i.test(x)).slice(0, MAX_PLAYERS + 200);
   const usersMap = new Map<string, AnyObj>();
 
-  await mapLimit(uids, 12, async (uid) => {
-    const ck = `iq:lite:${uid}`;
-    const cached = cacheGet<AnyObj>(ck);
-    if (cached) {
-      usersMap.set(uid, cached);
-      return;
-    }
-    const d = await trpcCall("user.getUserLite", { userId: uid }, headers);
+  const missing: string[] = [];
+  for (const uid of uids) {
+    const cached = cacheGet<AnyObj>(`iq:lite:${uid}`);
+    if (cached) usersMap.set(uid, cached);
+    else missing.push(uid);
+  }
+
+  const fetched = await trpcBatch(
+    "user.getUserLite",
+    missing.map((userId) => ({ userId })),
+    headers,
+  );
+  missing.forEach((uid, i) => {
+    const d = fetched[i] as AnyObj | null;
     if (d && typeof d === "object") {
       const compact: AnyObj = {
         _id: d._id,
@@ -150,7 +177,7 @@ async function buildLiveBundle(headers: Record<string, string>) {
         },
       };
       usersMap.set(uid, compact);
-      cacheSet(ck, compact, 10 * 60 * 1000);
+      cacheSet(`iq:lite:${uid}`, compact, 10 * 60 * 1000);
     }
   });
 
